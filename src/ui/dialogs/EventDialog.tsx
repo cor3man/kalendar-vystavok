@@ -2,6 +2,7 @@ import { useEffect, useId, useState, type SyntheticEvent } from 'react';
 import { copyToNextYear, type EventDraft } from '../../domain/editing.ts';
 import { isValidISO } from '../../domain/dates.ts';
 import { citySuggestions } from '../../domain/eventList.ts';
+import { foldName } from '../../domain/names.ts';
 import { PALETTE } from '../../domain/palette.ts';
 import type { DataFile, Exhibition, Id } from '../../domain/types.ts';
 import { ru } from '../../i18n/ru.ts';
@@ -54,7 +55,7 @@ function initialForm(request: EventRequest, data: DataFile): FormState | null {
 }
 
 function sameName(a: string, b: string): boolean {
-  return a.trim().toLocaleLowerCase('ru') === b.trim().toLocaleLowerCase('ru');
+  return foldName(a) === foldName(b);
 }
 
 interface EventDialogProps {

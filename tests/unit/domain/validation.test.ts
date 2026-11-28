@@ -23,6 +23,24 @@ describe('isNameUnique', () => {
     expect(isNameUnique('TRANSLOGISTICA', items, '1')).toBe(true);
     expect(isNameUnique('cemat asia', items, '1')).toBe(false);
   });
+
+  it('folds ё / е, decomposed letters and inner whitespace', () => {
+    const ru = [{ id: 'a', name: 'Ёлка Экспо' }];
+    expect(isNameUnique('елка  экспо', ru)).toBe(false);
+    expect(isNameUnique('ёлка экспо', ru)).toBe(false);
+  });
+
+  it('keeps an unchanged name saveable when an older item already clashes with it', () => {
+    const clash = [
+      { id: 'a', name: 'Ёлка' },
+      { id: 'b', name: 'Елка' },
+    ];
+    expect(isNameUnique(' Ёлка ', clash, 'a')).toBe(true);
+    expect(isNameUnique('Елка', clash, 'b')).toBe(true);
+    // A real rename into the clash is still refused.
+    expect(isNameUnique('ЕЛКА', clash, 'a')).toBe(false);
+    expect(isNameUnique('елка', clash)).toBe(false);
+  });
 });
 
 describe('in-use checks', () => {

@@ -1,18 +1,21 @@
 // Business rules of SPEC 4.1: unique names, in-use checks.
+import { foldName } from './names.ts';
 import type { DataFile, Event, Exhibition, Id } from './types.ts';
 
-function normalizeName(name: string): string {
-  return name.trim().toLowerCase();
-}
-
-/** True when no other item (ignoring `exceptId`) has the same name, case-insensitive. */
+/**
+ * True when no other item (ignoring `exceptId`) has the same folded name (`foldName`: case,
+ * whitespace, ё / е, NFC). An item that keeps its stored name is always accepted, so two older
+ * names that only became equal under the folding stay saveable; a rename into a clash is not.
+ */
 export function isNameUnique(
   name: string,
   items: readonly { id: Id; name: string }[],
   exceptId: Id | null = null,
 ): boolean {
-  const n = normalizeName(name);
-  return !items.some((it) => it.id !== exceptId && normalizeName(it.name) === n);
+  const own = items.find((it) => it.id === exceptId);
+  if (own?.name.trim() === name.trim()) return true;
+  const n = foldName(name);
+  return !items.some((it) => it.id !== exceptId && foldName(it.name) === n);
 }
 
 /** Events that use an exhibition; it cannot be deleted while this is non-empty. */
