@@ -733,3 +733,42 @@ describe('directions, groups and layers (SPEC 4.1, 5.5, 5.11)', () => {
     expect(hasUnsavedChanges(s())).toBe(false);
   });
 });
+
+describe('logo import (SPEC 5.12)', () => {
+  const LOGO = { dataUrl: 'data:image/png;base64,iVBORw0KGgo=', width: 60, height: 30 };
+  const s = () => store.getState();
+  const logoOf = (id: string) => s().data?.exhibitions.find((x) => x.id === id)?.logo ?? null;
+
+  it('sets every logo in one undo step and saves it', async () => {
+    const first = base.exhibitions[0];
+    if (first === undefined) throw new Error('fixture has no exhibition');
+    const two = { ...base, exhibitions: [first, { ...first, id: 'ex-b', name: 'Вторая' }] };
+    await openWith(two);
+    const ids = two.exhibitions.map((x) => x.id);
+    const before = ids.map(logoOf);
+    s().applyLogos(new Map(ids.map((id) => [id, LOGO])));
+    expect(ids.map(logoOf)).toEqual(ids.map(() => LOGO));
+    await vi.advanceTimersByTimeAsync(800);
+    expect(onDisk().exhibitions.map((x) => x.logo)).toEqual(ids.map(() => LOGO));
+    s().undo();
+    expect(ids.map(logoOf)).toEqual(before);
+    expect(canUndo(s())).toBe(false);
+    s().redo();
+    expect(ids.map(logoOf)).toEqual(ids.map(() => LOGO));
+  });
+
+  it('records nothing for an empty map', async () => {
+    await openWith();
+    s().applyLogos(new Map());
+    expect(canUndo(s())).toBe(false);
+    expect(hasUnsavedChanges(s())).toBe(false);
+  });
+
+  it('is refused while read-only', async () => {
+    await openWith(base, { owner: false });
+    expect(s().readOnly).toBe('otherTab');
+    expect(() => {
+      s().applyLogos(new Map([[base.exhibitions[0]?.id ?? '', LOGO]]));
+    }).toThrow();
+  });
+});

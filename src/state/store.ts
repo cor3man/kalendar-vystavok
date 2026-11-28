@@ -25,8 +25,17 @@ import {
   type ExhibitionDraft,
 } from '../domain/editing.ts';
 import { pruneLayers } from '../domain/layers.ts';
+import { applyLogos } from '../domain/logoImport.ts';
 import { pushRecentColor, startView, type Preferences } from '../domain/settings.ts';
-import type { DataFile, FormatId, Holiday, Id, ISODate, Layers } from '../domain/types.ts';
+import type {
+  DataFile,
+  FormatId,
+  Holiday,
+  Id,
+  ImageData,
+  ISODate,
+  Layers,
+} from '../domain/types.ts';
 import { DataFileError, isAbortError } from '../storage/errors.ts';
 import type { Clock } from '../storage/folderStorage.ts';
 import { parseDataFile, serializeDataFile, type ParseResult } from '../storage/schema.ts';
@@ -158,6 +167,8 @@ export interface CalendarState {
   deleteHoliday: (date: ISODate) => EditError | null;
   /** Adds the default Belarus holidays of a year; returns how many were added (SPEC 5.8). */
   fillHolidays: (year: number) => number;
+  /** «Импорт логотипов (ZIP)» «Применить» (SPEC 5.12): sets all the logos in one undo step. */
+  applyLogos: (logos: ReadonlyMap<Id, ImageData>) => void;
   undo: () => void;
   redo: () => void;
 }
@@ -609,6 +620,11 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
         const after = fillBelarusHolidays(before, year);
         commit(before, after);
         return after.holidays.length - before.holidays.length;
+      },
+
+      applyLogos(logos) {
+        const before = requireWritable();
+        commit(before, applyLogos(before, logos));
       },
 
       undo() {
