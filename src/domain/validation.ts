@@ -1,5 +1,5 @@
 // Business rules of SPEC 4.1: unique names, in-use checks.
-import type { DataFile, Event, Id } from './types.ts';
+import type { DataFile, Event, Exhibition, Id } from './types.ts';
 
 function normalizeName(name: string): string {
   return name.trim().toLowerCase();
@@ -23,4 +23,20 @@ export function eventsUsingExhibition(data: Pick<DataFile, 'events'>, exhibition
 /** Events that use a country; it cannot be deleted while this is non-empty. */
 export function eventsUsingCountry(data: Pick<DataFile, 'events'>, countryId: Id): Event[] {
   return data.events.filter((e) => e.countryId === countryId);
+}
+
+/** Exhibitions with this direction; deleting it asks for confirmation when non-empty (SPEC 4.1). */
+export function exhibitionsUsingDirection(
+  data: Pick<DataFile, 'exhibitions'>,
+  directionId: Id,
+): Exhibition[] {
+  return data.exhibitions.filter((x) => x.directionId === directionId);
+}
+
+/** Exhibitions in this group; deleting it asks for confirmation when non-empty (SPEC 4.1). */
+export function exhibitionsUsingGroup(
+  data: Pick<DataFile, 'exhibitions'>,
+  groupId: Id,
+): Exhibition[] {
+  return data.exhibitions.filter((x) => x.groupIds.includes(groupId));
 }

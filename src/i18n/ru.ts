@@ -297,6 +297,8 @@ export const ru = {
     invalidColor: 'Неверный цвет.',
     unknownExhibition: 'Выставка не найдена в каталоге.',
     unknownCountry: 'Страна не найдена.',
+    unknownDirection: 'Направление не найдено.',
+    unknownGroup: 'Группа не найдена.',
     dateTaken: 'На эту дату уже есть праздник.',
   },
 
@@ -369,5 +371,22 @@ export const ru = {
     nothingToFill: 'Все праздники Беларуси уже есть.',
     empty: 'Праздников нет.',
     deleteLabel: (date: string) => `Удалить праздник ${date}`,
+  },
+
+  /** SPEC 5.11 layer filter, 3.2 subtitle, 5.2 chip. */
+  layers: {
+    open: 'Слои',
+    panelTitle: 'Слои',
+    showAll: 'Показать все',
+    noDirection: 'Без направления',
+    sections: {
+      directions: { singular: 'Направление', plural: 'Направления' },
+      groups: { singular: 'Группа', plural: 'Группы' },
+      cities: { singular: 'Город', plural: 'Города' },
+    },
+    noGroups: 'Групп нет — их можно добавить в каталоге.',
+    noCities: 'В календаре нет выставок с городом.',
+    activeFilter: 'Фильтр слоёв',
+    reset: 'Показать все (сбросить фильтр слоёв)',
   },
 } as const;
