@@ -3,6 +3,7 @@ import { FORMAT_IDS } from '../../layout/pageSpec.ts';
 import { MAX_YEAR, MIN_YEAR } from '../../state/store.ts';
 import { useCalendarStore } from '../../state/storeContext.ts';
 import type { FormatId } from '../../domain/types.ts';
+import { LayersButton } from '../layers/LayersButton.tsx';
 import { DataButton } from './DataButton.tsx';
 import { EditorButtons } from './EditorButtons.tsx';
 import { NewEventButton } from './NewEventButton.tsx';
@@ -76,6 +77,7 @@ export function Toolbar() {
           ))}
         </select>
       </label>
+      <LayersButton />
       <NewEventButton />
       <UndoButtons />
       <div className={styles.end}>

@@ -82,7 +82,7 @@ export function DirectionsTab({ data }: { data: DataFile }) {
                     <button
                       id={buttonId(d.id, -1)}
                       type="button"
-                      className={controls.link}
+                      className={[controls.link, styles.move].join(' ')}
                       aria-label={ru.catalogue.moveUp(d.name)}
                       disabled={i === 0}
                       onClick={() => {
@@ -94,7 +94,7 @@ export function DirectionsTab({ data }: { data: DataFile }) {
                     <button
                       id={buttonId(d.id, 1)}
                       type="button"
-                      className={controls.link}
+                      className={[controls.link, styles.move].join(' ')}
                       aria-label={ru.catalogue.moveDown(d.name)}
                       disabled={i === directions.length - 1}
                       onClick={() => {
