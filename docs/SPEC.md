@@ -80,7 +80,7 @@ All design questions are settled; the agent must not reopen them without asking.
 | 25 | Settings | A «Настройки» dialog; settings are stored in the data file (`DataFile.settings`), not in the browser |
 | 26 | Selecting days | Default: click the first day, Shift+click the last. Press-and-drag remains as a setting (5.3) |
 | 27 | Directions and groups | One direction per exhibition, any number of user-managed groups; a layer filter by direction, group and city applies to the preview, the PDF and the lists (5.11) |
-| 28 | Logo import | Logos imported in bulk from a ZIP file, matched by file name to the exhibition name, applied only after a report is confirmed (5.12). ZIP reading uses `fflate` (MIT, ~8 KB) |
+| 28 | Logo import | Logos imported in bulk from a ZIP file, matched by file name to the exhibition name, applied only after a report is confirmed (5.12). Entry names without the UTF-8 flag are read as CP866 when they are not valid UTF-8 (Windows Explorer on a Russian PC). ZIP reading uses `fflate` (MIT, ~8 KB) for inflating; the app parses the archive directory itself (approved M8) |
 | 29 | Schema versions | Each milestone that changes `DataFile` bumps `schemaVersion` with a migration and a fixture test: M6 → v2, M7 → v3 (4.5) |
 
 ## 3. Calendar layout
@@ -232,7 +232,7 @@ type DataFile = {
 };
 ```
 
-Rules: an exhibition or country in use by an event cannot be deleted (the app explains which events use it). A direction or group in use can be deleted after a confirmation that says how many exhibitions use it; the references are cleared (direction → none, group removed from `groupIds`) in the same undo step. Names are unique, case-insensitive, within each entity (exhibitions, countries, directions, groups). Images are resized on import: logos to max 600 × 300 px, flags to max 160 × 120 px; max 200 KB each.
+Rules: an exhibition or country in use by an event cannot be deleted (the app explains which events use it). A direction or group in use can be deleted after a confirmation that says how many exhibitions use it; the references are cleared (direction → none, group removed from `groupIds`) in the same undo step. Names are unique within each entity (exhibitions, countries, directions, groups), compared folded: Unicode NFC, trimmed, runs of whitespace as one space, lower case (`toLocaleLowerCase('ru')`) and ё = е. Names are stored as typed. An item that keeps its stored name can always be saved, even if an older file already holds a name equal to it under this folding (approved M8). Images are resized on import: logos to max 600 × 300 px, flags to max 160 × 120 px; max 200 KB each. Logos and flags (SVG included) are only ever drawn through `<img>`, SVG `<image>` or a canvas, never inserted as markup, so scripts inside an SVG never run (approved M8).
 
 ### 4.2 Data folder
 
@@ -421,15 +421,18 @@ A panel «Слои» opened from the toolbar (a popover, closed by Esc or a clic
 
 ### 5.12 Logo import (M8)
 
-«Импорт логотипов (ZIP)» on the Exhibitions tab picks one `.zip` file (max 50 MB).
+«Импорт логотипов (ZIP)» on the Exhibitions tab picks one `.zip` file (max 50 MB; a larger one shows «Архив больше 50 МБ» and changes nothing).
 
-- Files read: `.png` and `.svg` (case-insensitive extension) at any folder depth; `__MACOSX/` entries, names starting with "." and all other file types are ignored (counted in the report as «пропущено»).
-- Matching: the file name without folder and extension is compared to each exhibition's full `name` after trimming, collapsing runs of whitespace to one space and lower-casing with `toLocaleLowerCase('ru')`. The short name is not used.
+- Files read: `.png`, `.svg`, `.jpg` and `.jpeg` (case-insensitive extension) at any folder depth; `__MACOSX/` entries, names starting with "." and all other file types are ignored (counted in the report as «пропущено»). A JPG logo is marked in the report: «JPG без прозрачного фона — логотип будет в белой рамке» (approved M8).
+- Entry names: with the UTF-8 flag they are UTF-8; without it they are UTF-8 if the bytes are valid UTF-8, otherwise CP866 (`TextDecoder('ibm866')`), as Windows Explorer writes them on a Russian PC (approved M8).
+- Matching: the file name without folder and extension is compared to each exhibition's full `name`, both folded as in 4.1 (NFC, trimmed, whitespace collapsed, `toLocaleLowerCase('ru')`, ё = е). The short name is not used. A file that fits several exhibitions (names equal only under the folding) is listed with the reason «Несколько выставок с таким названием: …» and not applied (approved M8).
+- Limits against oversized archives (approved M8): an entry whose stated or actual unpacked size is over 20 MB is not read (listed under «Не удалось прочитать»); more than 200 MB unpacked in all refuses the archive («Не удалось открыть архив»). Encrypted entries, unknown compression methods and CRC mismatches are unreadable; ZIP64 and multi-disk archives cannot be opened.
 - Each matched image is resized and checked as in 4.1 (max 600 × 300 px, max 200 KB).
 - Before anything changes, a report dialog lists:
   - «Будут добавлены» — matched exhibitions that have no logo yet;
   - «Заменят текущий логотип» — matched exhibitions that already have one (old and new thumbnails side by side);
   - «Не найдены выставки для файлов» — files without a matching exhibition;
+  - «Файлы подходят к нескольким выставкам» — files that fit several exhibitions, each with its reason;
   - «Несколько файлов для одной выставки» — all such files are skipped;
   - «Не удалось прочитать» — broken images or images over the limit after resizing;
   - «Выставки без логотипа после импорта» — the exhibitions that will still have none.
@@ -606,7 +609,7 @@ The app must never lose data, must print exactly what the preview shows, and mus
 - Store: each action and undo / redo of it.
 - M6: weekend fill per tint setting (and a labelled holiday still replacing it); no ✓ path and no reserved width with `heldMark: 'none'`; every grid colour and every slider output a valid hex with L* ≥ 63; recent colours (order, no duplicates, max 8); the click-shift rules of 5.3 as a pure function; startup modes; migration v1 → v2 with a v1 fixture.
 - M7: layer matching (OR within, AND between sections, «Без направления», empty city); stale filter entries dropped; subtitle text, singular and plural labels, shrink and "…"; delete direction / group clears references in one step; migration v2 → v3 with a v2 fixture.
-- M8: file-name matching (case, whitespace, folders, extensions, ignored entries); report categories incl. duplicates and failures; apply is one undo step; nothing changes on cancel.
+- M8: file-name matching (case, whitespace, ё / е, NFC, folders, extensions, ignored entries); entry-name decoding (UTF-8 flag, valid UTF-8, CP866) with a fixture archive; size limits; report categories incl. duplicates, ambiguous names and failures; apply is one undo step; nothing changes on cancel; no source file inserts markup.
 
 **End-to-end tests (Playwright)** against the production build, with `memoryStorage` injected through a test flag (`window.__KALENDAR_TEST__ = { storage: 'memory' }`, set by an init script; not reachable from a URL). Storage flows run on the real File System Access adapter with `showDirectoryPicker` stubbed to return a folder of the origin private file system:
 
@@ -622,7 +625,7 @@ The app must never lose data, must print exactly what the preview shows, and mus
 - Offline: after the first load, reload with network off still works (written with the PWA in M5).
 - M6: create events with click and Shift+click (range, one day, moving the first day, Esc); the same flows with `drag` chosen in the settings; settings survive a reload; weekend tint and the hidden ✓ in the downloaded PDF; startup `current`; colour grid, recent row and sliders by mouse and keyboard.
 - M7: add directions and groups, assign them in the exhibition form, filter with «Слои»; the preview, list, warnings and PDF (subtitle text) follow the filter; the filter survives a reload; «Показать все».
-- M8: import a ZIP of logos, check the report, apply, undo in one step; cancel changes nothing.
+- M8: import a ZIP of logos, check the report, apply, undo in one step; cancel changes nothing; unreadable and too large archives; CP866 names; an SVG with scripts (ZIP and single upload) never runs.
 
 **Manual checks before each release:** print one A3 and one A4 page on the office printer; open the app on the secretary's PC.
 
