@@ -110,3 +110,67 @@ test('every dialog opens and closes from the keyboard and returns focus', async 
     await expect(opener).toBeFocused();
   }
 });
+
+test('«Слои» works from the keyboard: open, check, Esc returns focus, reset', async ({ page }) => {
+  await useMemoryStorage(page);
+  await page.goto('./');
+  await tabTo(page, page.getByRole('button', { name: ru.start.create }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('calendar-preview')).toBeVisible();
+
+  const opener = page.getByRole('button', { name: ru.layers.open, exact: true });
+  await tabTo(page, opener);
+  await page.keyboard.press('Enter');
+  const panel = page.getByTestId('layers-panel');
+  await expect(panel).toBeVisible();
+  // The first checkbox has the focus; Space checks it.
+  const noDirection = panel.getByRole('checkbox', { name: ru.layers.noDirection });
+  await expect(noDirection).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(noDirection).toBeChecked();
+  await tabTo(page, panel.getByRole('button', { name: ru.layers.showAll }));
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await expect(opener).toBeFocused();
+
+  const reset = page.getByRole('button', { name: ru.layers.reset });
+  await tabTo(page, reset);
+  await expectFocusVisible(reset);
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('layers-chip')).toBeHidden();
+});
+
+test('directions move up and down from the keyboard', async ({ page }) => {
+  await useMemoryStorage(page);
+  await page.goto('./');
+  await tabTo(page, page.getByRole('button', { name: ru.start.create }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('calendar-preview')).toBeVisible();
+
+  await tabTo(page, page.getByRole('button', { name: ru.editing.catalogue, exact: true }));
+  await page.keyboard.press('Enter');
+  const dialog = page.getByTestId('catalogue-dialog');
+  // Arrow keys move between the tabs, both ways.
+  await tabTo(page, dialog.getByRole('tab', { name: ru.catalogue.exhibitionsTab }));
+  await page.keyboard.press('ArrowLeft');
+  await expect(dialog.getByRole('tab', { name: ru.catalogue.groupsTab })).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  const tab = dialog.getByRole('tab', { name: ru.catalogue.directionsTab });
+  await expect(tab).toBeFocused();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+
+  for (const name of ['А', 'Б']) {
+    await tabTo(page, dialog.getByRole('button', { name: ru.catalogue.addDirection }));
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(name);
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('direction-form')).toBeHidden();
+  }
+  const down = dialog.getByRole('button', { name: ru.catalogue.moveDown('А') });
+  await tabTo(page, down);
+  await page.keyboard.press('Enter');
+  const names = dialog.getByTestId('direction-table').locator('tbody tr td:nth-child(2)');
+  await expect(names).toHaveText(['Б', 'А']);
+  // At the end ↓ is disabled; the focus moves to ↑ of the same row.
+  await expect(dialog.getByRole('button', { name: ru.catalogue.moveUp('А') })).toBeFocused();
+});

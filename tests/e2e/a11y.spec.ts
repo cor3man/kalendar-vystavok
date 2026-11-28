@@ -60,7 +60,7 @@ test('event dialog (new and edit) and the delete toast', async ({ page }) => {
   await expectNoViolations(page);
 });
 
-test('catalogue: both tabs and the exhibition form', async ({ page }) => {
+test('catalogue: every tab, the exhibition form and the name form', async ({ page }) => {
   await openWithSeed(page);
   await page.getByRole('button', { name: ru.editing.catalogue }).click();
   const dialog = page.getByTestId('catalogue-dialog');
@@ -71,6 +71,40 @@ test('catalogue: both tabs and the exhibition form', async ({ page }) => {
   await expectNoViolations(page);
   await page.keyboard.press('Escape');
   await dialog.getByRole('tab', { name: ru.catalogue.countriesTab }).click();
+  await expectNoViolations(page);
+
+  // Directions and groups, empty and with entries (M7).
+  for (const [tab, add, testId] of [
+    [ru.catalogue.directionsTab, ru.catalogue.addDirection, 'direction-form'],
+    [ru.catalogue.groupsTab, ru.catalogue.addGroup, 'group-form'],
+  ] as const) {
+    await dialog.getByRole('tab', { name: tab }).click();
+    await expectNoViolations(page);
+    for (const name of ['Первое', 'Второе']) {
+      await dialog.getByRole('button', { name: add }).click();
+      const form = page.getByTestId(testId);
+      await expect(form).toBeVisible();
+      if (name === 'Первое') await expectNoViolations(page);
+      await form.getByLabel(ru.catalogue.name).fill(name);
+      await form.getByRole('button', { name: ru.common.save }).click();
+      await expect(form).toBeHidden();
+    }
+    await expectNoViolations(page);
+  }
+  await dialog.getByRole('tab', { name: ru.catalogue.exhibitionsTab }).click();
+  await dialog.getByRole('button', { name: `${ru.common.edit}: ТрансРоссия` }).click();
+  await expect(page.getByTestId('exhibition-form')).toBeVisible();
+  await expectNoViolations(page);
+});
+
+test('layers panel and the active-filter chip', async ({ page }) => {
+  await openWithSeed(page);
+  await page.getByRole('button', { name: ru.layers.open, exact: true }).click();
+  const panel = page.getByTestId('layers-panel');
+  await expect(panel).toBeVisible();
+  await expectNoViolations(page);
+  await panel.getByRole('checkbox', { name: 'Москва' }).check();
+  await expect(page.getByTestId('layers-chip')).toBeVisible();
   await expectNoViolations(page);
 });
 
