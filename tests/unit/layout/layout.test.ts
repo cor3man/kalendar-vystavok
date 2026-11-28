@@ -103,9 +103,23 @@ function shapeBounds(s: Shape): { left: number; right: number; top: number; bott
 
 /** The seed with every event marked as held, so the check mark is laid out too. */
 const heldSeed: DataFile = { ...seed, events: seed.events.map((e) => ({ ...e, held: true })) };
+/**
+ * The seed with a direction filter: three Moscow exhibitions are «Транспорт», the filter shows
+ * them and those without a direction, and the long subtitle is laid out too.
+ */
+const MOSCOW = ['ex-transrossiya', 'ex-logistikaexpo', 'ex-transport-rossii'];
+const filteredSeed: DataFile = {
+  ...seed,
+  directions: [{ id: 'd-t', name: 'Транспорт', order: 0 }],
+  exhibitions: seed.exhibitions.map((x) =>
+    MOSCOW.includes(x.id) ? { ...x, directionId: 'd-t' } : x,
+  ),
+  settings: { ...seed.settings, layers: { directionIds: ['d-t'], groupIds: [], cities: [] } },
+};
 const datasets = [
   ['seed', seed],
   ['held seed', heldSeed],
+  ['filtered seed', filteredSeed],
 ] as const;
 const cases = FORMAT_IDS.flatMap((f) => datasets.map(([name, data]) => [f, name, data] as const));
 
@@ -458,6 +472,109 @@ describe('warnings', () => {
     ]);
     const kinds = run({ data, format: 'h1' }).warnings.map((w) => w.kind);
     expect(kinds).toContain('textOverflow');
+  });
+});
+
+describe('layer filter (5.11)', () => {
+  const withLayers = (layers: Partial<DataFile['settings']['layers']>, base = filteredSeed) => ({
+    ...base,
+    settings: {
+      ...base.settings,
+      layers: { directionIds: [], groupIds: [], cities: [], ...layers },
+    },
+  });
+  const subtitleOf = (r: LayoutResult) =>
+    texts(r).find((t) => t.color === COLORS.updated && t.align === 'left');
+
+  it('lays out only the matching events: fills, hits and text', () => {
+    const r = run({ data: filteredSeed });
+    expect(r.hits.map((h) => h.eventId).sort()).toEqual(
+      seed.events
+        .filter((e) => MOSCOW.includes(e.exhibitionId))
+        .map((e) => e.id)
+        .sort(),
+    );
+    const names = texts(r).map((t) => t.text);
+    expect(names.some((t) => t.includes('ТрансРоссия'))).toBe(true);
+    expect(names.some((t) => t.includes('Мюнхен'))).toBe(false);
+  });
+
+  it('computes lanes for the matching events only', () => {
+    const data = withLayers(
+      { directionIds: [null] },
+      withEvents(
+        [
+          event('a', '2027-02-01', '2027-02-03'),
+          event('b', '2027-02-02', '2027-02-04', { exhibitionId: 'ex-tl-forum' }),
+        ],
+        filteredSeed,
+      ),
+    );
+    const r = run({ data });
+    expect(r.hits).toHaveLength(1);
+    expect(r.hits[0]?.eventId).toBe('b');
+    expect(r.hits[0]?.w).toBeCloseTo(r.grid.colW);
+  });
+
+  it('computes the event warnings for the matching events only, not «Нет праздников»', () => {
+    const triple = withEvents(
+      [
+        event('a', '2027-02-01', '2027-02-03'),
+        event('b', '2027-02-02', '2027-02-04'),
+        event('c', '2027-02-03', '2027-02-05', { exhibitionId: 'ex-tl-forum' }),
+      ],
+      filteredSeed,
+    );
+    expect(run({ data: triple }).warnings).toEqual([]);
+    expect(run({ data: { ...triple, settings: seed.settings } }).warnings).toHaveLength(1);
+    expect(run({ data: triple, format: 'split', year: 2028 }).warnings).toEqual([
+      { kind: 'noHolidays', year: 2029 },
+    ]);
+  });
+
+  it('keeps weekends, holidays and the background year', () => {
+    const shapesOf = (r: LayoutResult) =>
+      r.shapes.filter((s) => s.kind === 'rect' && s.fill !== COLORS.headerFill).length;
+    const none = withEvents([], filteredSeed);
+    expect(shapesOf(run({ data: none }))).toBe(
+      shapesOf(run({ data: { ...none, settings: seed.settings } })),
+    );
+    expect(texts(run({ data: filteredSeed })).some((t) => t.text === '2027')).toBe(true);
+  });
+
+  it('draws no subtitle without a filter', () => {
+    expect(subtitleOf(run())).toBeUndefined();
+  });
+
+  it.each([
+    ['year', 3],
+    ['h1', 2.6],
+  ] as const)('%s: subtitle under the title, above the band', (format, size) => {
+    const r = run({ data: filteredSeed, format });
+    const g = pageGeometry(format, 2027);
+    const t = subtitleOf(r);
+    expect(t).toMatchObject({ text: 'Направление: Транспорт', size, bold: false, x: MARGIN });
+    expect(t?.y).toBeCloseTo(g.titleBaseline + 1.4 * size);
+    if (t !== undefined) expect(textBounds(t).bottom).toBeLessThan(g.band.y);
+  });
+
+  it('split: the subtitle ends before the "Y+1" label', () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({
+      id: `d${String(i)}`,
+      name: `Направление номер ${String(i)}`,
+      order: i,
+    }));
+    const data = {
+      ...withLayers({ directionIds: many.map((d) => d.id) }),
+      directions: many,
+    };
+    const r = run({ data, format: 'split' });
+    const t = subtitleOf(r);
+    const label = texts(r).find((x) => x.text === '2028' && x.bold);
+    if (t === undefined || label === undefined) throw new Error('subtitle and label expected');
+    expect(t.text.endsWith('…')).toBe(true);
+    expect(t.size).toBe(2);
+    expect(textBounds(t).right).toBeLessThanOrEqual(textBounds(label).left - 2 + 1e-6);
   });
 });
 

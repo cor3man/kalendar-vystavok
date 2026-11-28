@@ -1,4 +1,5 @@
 // data + year + format → LayoutResult (SPEC 3, 6.3). Pure and deterministic.
+import { filterEvents, layerParts, layerSummaryText } from '../domain/layers.ts';
 import { weekendFill } from '../domain/settings.ts';
 import { ru } from '../i18n/ru.ts';
 import { compareISO, daysInMonth, formatDMY, isValidISO, toISO, weekday } from '../domain/dates.ts';
@@ -24,6 +25,7 @@ import {
   type PageGeometry,
 } from './pageSpec.ts';
 import type { EventHit, GridGeometry, LayoutResult, Rect, Shape, TextShape } from './shapes.ts';
+import { fitSubtitle, SUBTITLE } from './subtitle.ts';
 import { fitSegment, sizeSteps } from './textFit.ts';
 
 export interface LayoutInput {
@@ -93,7 +95,8 @@ export function layoutCalendar(input: LayoutInput): LayoutResult {
   const exhibitions = new Map<Id, Exhibition>(data.exhibitions.map((e) => [e.id, e]));
   const countries = new Map<Id, Country>(data.countries.map((c) => [c.id, c]));
   const holidays = new Map<ISODate, string>(data.holidays.map((h) => [h.date, h.label]));
-  const events = data.events
+  // The layer filter (5.11): only matching events get lanes, fills, text, hits and warnings.
+  const events = filterEvents(data)
     .filter(isDrawableEvent)
     .sort((a, b) => compareISO(a.start, b.start) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const eventById = new Map(events.map((e) => [e.id, e]));
@@ -253,17 +256,40 @@ export function layoutCalendar(input: LayoutInput): LayoutResult {
       'right',
     ),
   );
+  let subtitleRight = grid.x + grid.w;
   if (format === 'split') {
     const janColumn = months.findIndex((mo) => mo.month === 1);
+    const labelX = g.band.x + (janColumn + 0.5) * g.colW;
+    const label = String(year + 1);
     shapes.push(
       text(
-        g.band.x + (janColumn + 0.5) * g.colW,
+        labelX,
         g.band.y - NEXT_YEAR_LABEL.gapAboveBand,
-        String(year + 1),
+        label,
         NEXT_YEAR_LABEL.size,
         true,
         COLORS.magenta,
         'center',
+      ),
+    );
+    // The subtitle stops before the "Y+1" label (approved M7).
+    subtitleRight =
+      labelX - m.width(label, NEXT_YEAR_LABEL.size, true) / 2 - SUBTITLE.splitLabelGap;
+  }
+
+  // 10. Filter subtitle (3.2), only while a layer filter is active.
+  const summary = layerSummaryText(layerParts(data));
+  if (summary !== '') {
+    const maxSize = spec.paper === 'A3' ? SUBTITLE.sizeA3 : SUBTITLE.sizeA4;
+    const fitted = fitSubtitle(summary, subtitleRight - MARGIN, maxSize, m);
+    shapes.push(
+      text(
+        MARGIN,
+        g.titleBaseline + SUBTITLE.baselineFactor * fitted.size,
+        fitted.text,
+        fitted.size,
+        false,
+        COLORS.updated,
       ),
     );
   }
