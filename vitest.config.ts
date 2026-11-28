@@ -8,7 +8,7 @@ export default defineConfig({
     silent: false,
     coverage: {
       provider: 'v8',
-      include: ['src/domain/**', 'src/layout/**', 'src/storage/**'],
+      include: ['src/domain/**', 'src/layout/**', 'src/storage/**', 'src/import/**'],
       exclude: ['src/storage/fsAccessStorage.ts'],
       // SPEC 7.2: at least 90 % of lines covered in domain, layout and storage.
       thresholds: { lines: 90 },
