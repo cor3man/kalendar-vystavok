@@ -34,9 +34,15 @@ export function fitSubtitle(
   const fits = (value: string, size: number) => m.width(value, size, false) <= maxWidth + 1e-9;
   for (const size of sizeSteps(maxSize, SUBTITLE.min)) if (fits(text, size)) return { text, size };
   // Names are typed text (Cyrillic and Latin), so UTF-16 slicing is safe here.
-  for (let n = text.length - 1; n > 0; n--) {
-    const cut = `${text.slice(0, n).trimEnd()}${ELLIPSIS}`;
-    if (fits(cut, SUBTITLE.min)) return { text: cut, size: SUBTITLE.min };
+  const cut = (n: number) => `${text.slice(0, n).trimEnd()}${ELLIPSIS}`;
+  // A shorter cut is a prefix of a longer one, so "fits" is monotonic: binary search for the
+  // longest cut that fits (a linear scan re-measures a long text once per character).
+  let lo = 0;
+  let hi = text.length - 1;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (fits(cut(mid), SUBTITLE.min)) lo = mid;
+    else hi = mid - 1;
   }
-  return { text: ELLIPSIS, size: SUBTITLE.min };
+  return { text: lo === 0 ? ELLIPSIS : cut(lo), size: SUBTITLE.min };
 }
