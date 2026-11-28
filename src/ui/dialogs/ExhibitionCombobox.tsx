@@ -1,4 +1,5 @@
 import { useId, useState, type KeyboardEvent } from 'react';
+import { foldName } from '../../domain/names.ts';
 import type { Exhibition } from '../../domain/types.ts';
 import { ru } from '../../i18n/ru.ts';
 import form from '../common/form.module.css';
@@ -17,18 +18,14 @@ interface ExhibitionComboboxProps {
 
 type Option = { kind: 'exhibition'; exhibition: Exhibition } | { kind: 'create'; name: string };
 
-function fold(text: string): string {
-  return text.trim().toLocaleLowerCase('ru');
-}
-
 /** Options for a query: matching exhibitions, then "Создать выставку «…»" for a new name. */
 function exhibitionOptions(exhibitions: readonly Exhibition[], query: string): Option[] {
-  const q = fold(query);
+  const q = foldName(query);
   const matches = exhibitions
-    .filter((x) => q === '' || fold(x.name).includes(q) || fold(x.shortName).includes(q))
+    .filter((x) => q === '' || foldName(x.name).includes(q) || foldName(x.shortName).includes(q))
     .sort((a, b) => a.name.localeCompare(b.name, 'ru'))
     .map((exhibition): Option => ({ kind: 'exhibition', exhibition }));
-  const exact = exhibitions.some((x) => fold(x.name) === q);
+  const exact = exhibitions.some((x) => foldName(x.name) === q);
   return q === '' || exact ? matches : [...matches, { kind: 'create', name: query.trim() }];
 }
 

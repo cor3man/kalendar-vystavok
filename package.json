@@ -1,7 +1,7 @@
 {
   "name": "kalendar-vystavok",
   "private": true,
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Exhibition calendar: edit in the browser, print as A3/A4 PDF.",
   "type": "module",
   "engines": {
@@ -21,6 +21,7 @@
     "check": "npm run lint && npm run format:check && npm run typecheck && npm test"
   },
   "dependencies": {
+    "fflate": "^0.8.3",
     "jspdf": "^4.2.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

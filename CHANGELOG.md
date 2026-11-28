@@ -5,6 +5,53 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+## [1.4.0] — 2026-11-28 — M8 Logo import
+
+### Added
+
+- «Импорт логотипов (ZIP)» on the Exhibitions tab (SPEC 5.12): pick one ZIP (max 50 MB) of PNG,
+  SVG or JPG files named after the exhibitions' full names, at any folder depth. Nothing changes
+  until the report is confirmed: «Будут добавлены», «Заменят текущий логотип» (old and new side by
+  side), «Не найдены выставки для файлов», «Файлы подходят к нескольким выставкам», «Несколько
+  файлов для одной выставки» (all skipped), «Не удалось прочитать» and «Выставки без логотипа
+  после импорта». JPG logos are marked «JPG без прозрачного фона — логотип будет в белой рамке».
+  «Применить» sets every logo in one undo step; «Отмена» and «Закрыть» change nothing.
+- Russian file names from Windows Explorer are read correctly: names without the UTF-8 flag that
+  are not valid UTF-8 are decoded as CP866.
+- Limits against oversized archives: «Архив больше 50 МБ»; an entry over 20 MB unpacked (stated
+  or actual) is not read; more than 200 MB unpacked in all refuses the archive («Не удалось
+  открыть архив»).
+- Runtime dependency `fflate` (MIT, ~8 KB), loaded only when an archive is picked.
+- Unit tests: entry classification, matching, duplicates and ambiguous names, every report
+  category, applying; the ZIP reader (name decoding, stored and deflate, CRC, encrypted, ZIP64,
+  20 MB and 200 MB limits) with a CP866 fixture archive; the store action as one undo step; a scan
+  that no source file inserts markup. E2E: import, report, apply and undo; replacement and cancel;
+  nothing matched; unreadable and too large archives; CP866 names; an SVG with scripts through the
+  ZIP and the single upload never runs. The report is in the axe and keyboard checks.
+
+### Changed
+
+- Name comparison (SPEC 4.1): unique names and the exhibition search now also ignore runs of
+  whitespace, treat ё as е and compare Unicode-normalised (NFC) text. An item that keeps its
+  stored name can still be saved if an older file already holds a name that is now equal.
+- SPEC 4.1, 5.12 and Decision 28 updated as approved for M8; logos and flags are only ever drawn
+  as images, never inserted as markup.
+- `docs/USER_GUIDE.ru.md`: new section 9 «Импорт логотипов» (later sections renumbered).
+
+### Fixed
+
+- Cancelling a file picker (logo, flag, ZIP) no longer closes the dialog around it. Chrome fires
+  a bubbling `cancel` at the file input, which the dialog took for Esc, so the exhibition or
+  country form closed and the typed values were lost.
+
+### Demo
+
+Name a few logo files after exhibitions of the seed («ТрансРоссия.png», «Transport
+logistic.svg»), add a file with an unknown name, and zip the folder with «Отправить → Сжатая
+ZIP-папка». «Каталог» → «Выставки» → «Импорт логотипов (ZIP)»: the report lists two additions and
+one file without an exhibition. «Применить» shows the logos in the list and the calendar; one
+Ctrl+Z removes both.
+
 ## [1.3.0] — 2026-11-28 — M7 Directions, groups and layers
 
 ### Added

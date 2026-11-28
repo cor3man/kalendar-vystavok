@@ -145,6 +145,24 @@ describe('exhibitions', () => {
     expect(saveExhibition(base, 'ex-a', { ...exhibitionDraft, name: 'Test Expo' }).ok).toBe(true);
   });
 
+  it('folds ё / е for the unique name, but keeps an older clash saveable', () => {
+    const yo = data(saveExhibition(base, 'yo', { ...exhibitionDraft, name: 'Ёлка' }));
+    expect(saveExhibition(yo, 'n', { ...exhibitionDraft, name: 'елка' })).toMatchObject({
+      error: 'nameTaken',
+    });
+    // A file from before the folding may hold both spellings; editing either one still works.
+    const clash: DataFile = {
+      ...yo,
+      exhibitions: yo.exhibitions.flatMap((x) =>
+        x.id === 'yo' ? [x, { ...x, id: 'e2', name: 'Елка' }] : [x],
+      ),
+    };
+    expect(
+      saveExhibition(clash, 'e2', { ...exhibitionDraft, name: 'Елка', defaultCity: 'Брест' }).ok,
+    ).toBe(true);
+    expect(saveExhibition(clash, 'yo', { ...exhibitionDraft, name: 'Ёлка' }).ok).toBe(true);
+  });
+
   it('refuses a bad default colour or country', () => {
     expect(saveExhibition(base, 'n', { ...exhibitionDraft, defaultColor: '#123' })).toMatchObject({
       error: 'invalidColor',

@@ -1,6 +1,7 @@
 // SPEC 7.1, 5.9: keyboard-only use. Every step below uses the keyboard; focus is visible, trapped
 // in dialogs and returned to the opener.
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { zipSync } from 'fflate';
 import { ru } from '../../src/i18n/ru.ts';
 import { useMemoryStorage } from './helpers.ts';
 
@@ -173,4 +174,57 @@ test('directions move up and down from the keyboard', async ({ page }) => {
   await expect(names).toHaveText(['Б', 'А']);
   // At the end ↓ is disabled; the focus moves to ↑ of the same row.
   await expect(dialog.getByRole('button', { name: ru.catalogue.moveUp('А') })).toBeFocused();
+});
+
+test('logo import from the keyboard: pick, apply, focus returns', async ({ page }) => {
+  // A lasting listener keeps Playwright's file-chooser interception on. With waitForEvent alone
+  // it is switched on asynchronously, and a fast Enter can open the native picker instead.
+  page.on('filechooser', () => undefined);
+  await useMemoryStorage(page);
+  await page.goto('./');
+  await tabTo(page, page.getByRole('button', { name: ru.start.create }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('calendar-preview')).toBeVisible();
+  await tabTo(page, page.getByRole('button', { name: ru.editing.catalogue, exact: true }));
+  await page.keyboard.press('Enter');
+
+  const open = page.getByRole('button', { name: ru.logoImport.open });
+  await tabTo(page, open);
+  await expectFocusVisible(open);
+  const choosing = page.waitForEvent('filechooser');
+  await page.keyboard.press('Enter');
+  const svg = new TextEncoder().encode(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3 1"><rect width="3" height="1"/></svg>',
+  );
+  await (
+    await choosing
+  ).setFiles({
+    name: 'logos.zip',
+    mimeType: 'application/zip',
+    buffer: Buffer.from(zipSync({ 'ТрансРоссия.svg': svg })),
+  });
+  const report = page.getByTestId('logo-import-dialog');
+  await expect(report).toBeVisible();
+  const apply = report.getByRole('button', { name: ru.logoImport.apply });
+  await tabTo(page, apply);
+  await expectFocusVisible(apply);
+  await page.keyboard.press('Enter');
+  await expect(report).toBeHidden();
+  await expect(open).toBeFocused();
+
+  // Esc closes the report without changes and returns the focus too.
+  const again = page.waitForEvent('filechooser');
+  await page.keyboard.press('Enter');
+  await (
+    await again
+  ).setFiles({
+    name: 'logos.zip',
+    mimeType: 'application/zip',
+    buffer: Buffer.from(zipSync({ 'CeMAT Asia.svg': svg })),
+  });
+  await expect(report).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(report).toBeHidden();
+  await expect(open).toBeFocused();
+  await expect(page.getByTestId('catalogue-dialog')).toBeVisible();
 });

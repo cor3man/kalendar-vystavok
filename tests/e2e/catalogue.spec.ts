@@ -172,3 +172,22 @@ test('Esc closes only the topmost dialog', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(catalogue).toBeHidden();
 });
+
+test('cancelling a file picker keeps the dialog open', async ({ page }) => {
+  await openWithSeed(page);
+  const catalogue = await openCatalogue(page);
+  await catalogue.getByRole('button', { name: ru.catalogue.addExhibition }).click();
+  const form = page.getByTestId('exhibition-form');
+  await form.getByLabel(ru.catalogue.name, { exact: true }).fill('Не потерять');
+  // Chrome fires a bubbling `cancel` at the file input when the picker is dismissed.
+  const cancelPicker = (testId: string) =>
+    page.getByTestId(testId).evaluate((input) => {
+      input.dispatchEvent(new Event('cancel', { bubbles: true }));
+    });
+  await cancelPicker('logo-file');
+  await expect(form).toBeVisible();
+  await expect(form.getByLabel(ru.catalogue.name, { exact: true })).toHaveValue('Не потерять');
+  await form.getByRole('button', { name: ru.common.cancel }).click();
+  await cancelPicker('logo-zip-input');
+  await expect(catalogue).toBeVisible();
+});

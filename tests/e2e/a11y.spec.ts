@@ -1,6 +1,7 @@
 // SPEC 7.1, 5.9: WCAG 2.x A/AA audit (axe) of every screen and dialog.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { zipSync } from 'fflate';
 import { ru } from '../../src/i18n/ru.ts';
 import { clickDay, openWithSeed, useMemoryStorage } from './helpers.ts';
 
@@ -94,6 +95,45 @@ test('catalogue: every tab, the exhibition form and the name form', async ({ pag
   await dialog.getByRole('tab', { name: ru.catalogue.exhibitionsTab }).click();
   await dialog.getByRole('button', { name: `${ru.common.edit}: ТрансРоссия` }).click();
   await expect(page.getByTestId('exhibition-form')).toBeVisible();
+  await expectNoViolations(page);
+});
+
+test('logo import report with every section', async ({ page }) => {
+  await openWithSeed(page);
+  await page.getByRole('button', { name: ru.editing.catalogue }).click();
+  const logo = (fill: string) =>
+    new TextEncoder().encode(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3 1"><rect width="3" height="1" fill="${fill}"/></svg>`,
+    );
+  const input = page.getByTestId('logo-zip-input');
+  const pick = (files: Record<string, Uint8Array>) =>
+    input.setInputFiles({
+      name: 'logos.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(zipSync(files)),
+    });
+  await pick({ 'ТрансРоссия.svg': logo('#b3a7e0') });
+  await page.getByRole('button', { name: ru.logoImport.apply }).click();
+  await pick({
+    'ТрансРоссия.svg': logo('#93c5e6'),
+    'CeMAT Asia.svg': logo('#cde8c8'),
+    'Никто.svg': logo('#000000'),
+    'ЛогистикаЭкспо.svg': logo('#f7e8a4'),
+    'a/ЛогистикаЭкспо.svg': logo('#f7e8a4'),
+    'TransLogistica.png': new TextEncoder().encode('broken'),
+    'readme.txt': new TextEncoder().encode('x'),
+  });
+  const report = page.getByTestId('logo-import-dialog');
+  for (const id of [
+    'additions',
+    'replacements',
+    'not-found',
+    'duplicates',
+    'unreadable',
+    'without',
+  ]) {
+    await expect(report.getByTestId(`logo-${id}`)).toBeVisible();
+  }
   await expectNoViolations(page);
 });
 
