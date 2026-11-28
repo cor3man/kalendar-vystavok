@@ -50,6 +50,12 @@ textarea.input {
   border: none;
 }
 
+/* Rows at least 1.75rem apart: checkbox targets keep the 24 px spacing of WCAG 2.5.8 on every
+   platform's font metrics (CI runs on Linux). */
+.fieldset > .check {
+  min-height: 1.75rem;
+}
+
 .check {
   display: flex;
   gap: var(--space-2);
