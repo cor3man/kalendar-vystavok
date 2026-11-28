@@ -5,13 +5,18 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import {
   deleteCountry,
+  deleteDirection,
   deleteEvent,
   deleteExhibition,
+  deleteGroup,
   deleteHoliday,
   fillBelarusHolidays,
+  moveDirection,
   saveCountry,
+  saveDirection,
   saveEvent,
   saveExhibition,
+  saveGroup,
   saveHoliday,
   type CountryDraft,
   type EditError,
@@ -19,8 +24,9 @@ import {
   type EventDraft,
   type ExhibitionDraft,
 } from '../domain/editing.ts';
+import { pruneLayers } from '../domain/layers.ts';
 import { pushRecentColor, startView, type Preferences } from '../domain/settings.ts';
-import type { DataFile, FormatId, Holiday, Id, ISODate } from '../domain/types.ts';
+import type { DataFile, FormatId, Holiday, Id, ISODate, Layers } from '../domain/types.ts';
 import { DataFileError, isAbortError } from '../storage/errors.ts';
 import type { Clock } from '../storage/folderStorage.ts';
 import { parseDataFile, serializeDataFile, type ParseResult } from '../storage/schema.ts';
@@ -109,6 +115,11 @@ export interface CalendarState {
    * exhibition does this itself; the settings dialog calls it for a custom weekend tint on close.
    */
   rememberColor: (hex: string) => void;
+  /**
+   * «Слои» (SPEC 5.11): saved in the settings, never an undo step. Works read-only too, like the
+   * year and format: the filter then applies to this window only and is not written.
+   */
+  setLayers: (layers: Layers) => void;
   /** Parses a file picked for import (SPEC 4.7); nothing changes until `importData`. */
   readImportFile: (text: string) => ParseResult;
   /** Replaces the data after a backup of the current file. */
@@ -134,6 +145,14 @@ export interface CalendarState {
   deleteExhibition: (id: Id) => EditOutcome;
   saveCountry: (id: Id | null, draft: CountryDraft) => EditOutcome;
   deleteCountry: (id: Id) => EditOutcome;
+  /** null id adds a direction at the end of the list (SPEC 5.5). */
+  saveDirection: (id: Id | null, name: string) => EditOutcome;
+  moveDirection: (id: Id, delta: -1 | 1) => EditOutcome;
+  /** Clears the direction on its exhibitions in the same undo step (SPEC 4.1). */
+  deleteDirection: (id: Id) => EditOutcome;
+  saveGroup: (id: Id | null, name: string) => EditOutcome;
+  /** Removes the group from its exhibitions in the same undo step (SPEC 4.1). */
+  deleteGroup: (id: Id) => EditOutcome;
   /** `previousDate` null adds a holiday; otherwise the holiday at that date is changed. */
   saveHoliday: (previousDate: ISODate | null, holiday: Holiday) => EditError | null;
   deleteHoliday: (date: ISODate) => EditError | null;
@@ -182,6 +201,19 @@ export function hasUnsavedChanges(s: CalendarState): boolean {
   return s.phase.kind === 'ready' && s.readOnly === null && s.revision !== s.savedRevision;
 }
 
+/**
+ * The data with its layer filter cleaned of entries that no longer exist (SPEC 5.11); the same
+ * object when nothing is stale. Applied whenever the data changes, so the stored filter always
+ * equals the one in effect. Settings are not part of undo (4.3), so an undone delete does not
+ * bring a dropped filter entry back.
+ */
+export function withPrunedLayers(data: DataFile): DataFile {
+  const layers = pruneLayers(data);
+  return layers === data.settings.layers
+    ? data
+    : { ...data, settings: { ...data.settings, layers } };
+}
+
 export function createCalendarStore(deps: StoreDeps): CalendarStore {
   const { storage, clock, appVersion } = deps;
 
@@ -195,7 +227,8 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
       return Number(todayISO(new Date(clock.now())).slice(0, 4));
     }
 
-    function enterReady(data: DataFile, readOnly: ReadOnlyReason | null, dirty: boolean) {
+    function enterReady(loaded: DataFile, readOnly: ReadOnlyReason | null, dirty: boolean) {
+      const data = withPrunedLayers(loaded);
       const info = storage.info();
       const view = startView(data.settings, currentYear());
       set({
@@ -257,7 +290,8 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
     }
 
     /** Import and restore replace the data in one undoable step (SPEC 5.6). */
-    function replaceData(data: DataFile) {
+    function replaceData(loaded: DataFile) {
+      const data = withPrunedLayers(loaded);
       const s = get();
       set({
         data,
@@ -282,7 +316,7 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
       if (after === before) return;
       const s = get();
       set({
-        data: { ...after, settings: s.data?.settings ?? after.settings },
+        data: withPrunedLayers({ ...after, settings: s.data?.settings ?? after.settings }),
         revision: s.revision + 1,
         history: record(s.history, snapshotOf(before)),
         editCount: s.editCount + 1,
@@ -293,7 +327,7 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
       const s = get();
       if (step === null || s.data === null) return;
       set({
-        data: { ...s.data, ...step.snapshot },
+        data: withPrunedLayers({ ...s.data, ...step.snapshot }),
         history: step.history,
         revision: s.revision + 1,
         editCount: s.editCount + 1,
@@ -306,6 +340,8 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
         ...data.countries.map((c) => c.id),
         ...data.exhibitions.map((x) => x.id),
         ...data.events.map((e) => e.id),
+        ...data.directions.map((d) => d.id),
+        ...data.groups.map((g) => g.id),
       ]);
       let id = deps.newId();
       while (used.has(id)) id = deps.newId();
@@ -424,6 +460,14 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
         if (isWritable(get())) rememberColor(hex);
       },
 
+      setLayers(layers) {
+        const { data } = get();
+        if (data === null) return;
+        const next = pruneLayers({ ...data, settings: { ...data.settings, layers } });
+        const current = data.settings.layers;
+        if (JSON.stringify(next) !== JSON.stringify(current)) updateSettings({ layers: next });
+      },
+
       readImportFile: (text) => parseDataFile(text),
 
       async importData(data) {
@@ -500,6 +544,9 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
             defaultCity: draft.city,
             defaultCountryId: draft.countryId,
             defaultColor: draft.color,
+            // SPEC 5.5: created from the event dialog with no direction and no groups.
+            directionId: null,
+            groupIds: [],
           });
           if (!created.ok) return created;
           data = created.data;
@@ -530,6 +577,22 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
       },
 
       deleteCountry: (id) => run((d) => deleteCountry(d, id), id),
+
+      saveDirection(id, name) {
+        const itemId = id ?? uniqueId(requireWritable());
+        return run((d) => saveDirection(d, itemId, name), itemId);
+      },
+
+      moveDirection: (id, delta) => run((d) => moveDirection(d, id, delta), id),
+
+      deleteDirection: (id) => run((d) => deleteDirection(d, id), id),
+
+      saveGroup(id, name) {
+        const itemId = id ?? uniqueId(requireWritable());
+        return run((d) => saveGroup(d, itemId, name), itemId);
+      },
+
+      deleteGroup: (id) => run((d) => deleteGroup(d, id), id),
 
       saveHoliday(previousDate, holiday) {
         const outcome = run((d) => saveHoliday(d, previousDate, holiday), holiday.date);

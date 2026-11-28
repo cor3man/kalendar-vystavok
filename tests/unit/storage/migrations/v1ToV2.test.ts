@@ -3,6 +3,7 @@ import { v1ToV2 } from '../../../../src/storage/migrations/v1ToV2.ts';
 import { parseDataFile } from '../../../../src/storage/schema.ts';
 import v1 from '../../../fixtures/v1-minimal.json' with { type: 'json' };
 import v2 from '../../../fixtures/v2-minimal.json' with { type: 'json' };
+import v3 from '../../../fixtures/v3-minimal.json' with { type: 'json' };
 
 describe('v1 → v2 (SPEC 4.5)', () => {
   it('turns the real v1 fixture into the v2 fixture', () => {
@@ -26,8 +27,8 @@ describe('v1 → v2 (SPEC 4.5)', () => {
     expect(raw).toEqual(v1);
   });
 
-  it('runs on load: a v1 file opens as valid v2 data', () => {
+  it('runs on load: a v1 file opens migrated through v2 to current data', () => {
     const r = parseDataFile(JSON.stringify(v1));
-    expect(r).toEqual({ kind: 'ok', data: v2, migratedFrom: 1 });
+    expect(r).toEqual({ kind: 'ok', data: v3, migratedFrom: 1 });
   });
 });

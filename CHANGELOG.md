@@ -5,6 +5,48 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+## [1.3.0] — 2026-11-28 — M7 Directions, groups and layers
+
+### Added
+
+- Directions and groups (SPEC 4.1, 5.5): new catalogue tabs «Направления» (in order, ↑ / ↓ to
+  move, rename, delete) and «Группы» (by name, rename, delete), each with the number of
+  exhibitions. The exhibition form gets «Направление» (one or «Без направления») and «Группы»
+  (checkboxes); the exhibition list shows both. Deleting a direction or group in use asks first,
+  says how many exhibitions use it, and clears the references in the same undo step.
+- «Слои» (SPEC 5.11): a popover next to the format with checkboxes for directions (plus «Без
+  направления»), groups and cities; OR within a section, AND between sections; «Показать все».
+  Esc or a click outside closes it. The filter applies to the preview, the PDF, the event list
+  and the event warnings; lanes are computed for the matching events only. Holidays, weekends and
+  the background year are never filtered; the PDF file name does not change.
+- Active filter (SPEC 5.2, 3.2): the «Слои» button gets a magenta outline and a chip shows the
+  filter text with "×"; the PDF prints the same text as a grey subtitle under the title
+  («Направление: Транспорт · Город: Москва»), shrinking to 2 and then cut with "…".
+- The filter is saved in the settings and restored on start; it is not an undo step. Entries
+  that no longer exist are dropped silently. In a read-only window it works like the year and
+  format: it applies there and is not written.
+- Unit tests: migration v2 → v3 with the real v2 fixture, schema rules for directions, groups and
+  layers, direction / group edits, layer matching, city list, pruning, subtitle text, fitting and
+  placement, filtered layout and warnings, store actions. E2E: catalogue tabs and form, the
+  filter on preview / list / warnings / PDF, delete with confirmation and undo, the filter across
+  a reload; the panel and new tabs are in the axe and keyboard checks.
+
+### Changed
+
+- Data file schema v3 (SPEC 4.5): `directions`, `groups`, `directionId` / `groupIds` on every
+  exhibition and `settings.layers`. v1 and v2 files are migrated on open (a backup of the
+  original is written first).
+- The data import summary also counts directions and groups.
+- SPEC 3.2: on `split` the subtitle ends 2 mm before the small "Y+1" label (approved M7).
+- `docs/USER_GUIDE.ru.md`: new section 8 «Направления, группы и слои».
+
+### Demo
+
+Open the app, «Каталог» → «Направления»: add «Транспорт»; on «Выставки» give it to «ТрансРоссия»
+and «Transport logistic». Press «Слои», tick «Транспорт» and «Москва»: only «ТрансРоссия» stays
+in the calendar and the list, the chip reads «Направление: Транспорт · Город: Москва», and
+«Скачать PDF» prints that line under the year. "×" on the chip shows everything again.
+
 ## [1.2.0] — 2026-11-28 — M6 Settings and colours
 
 ### Added

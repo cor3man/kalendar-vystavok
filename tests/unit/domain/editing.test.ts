@@ -2,15 +2,21 @@ import { describe, expect, it } from 'vitest';
 import {
   copyToNextYear,
   deleteCountry,
+  deleteDirection,
   deleteEvent,
   deleteExhibition,
+  deleteGroup,
   deleteHoliday,
   fillBelarusHolidays,
+  moveDirection,
   normalizeRange,
   saveCountry,
+  saveDirection,
   saveEvent,
   saveExhibition,
+  saveGroup,
   saveHoliday,
+  sortedDirections,
   type EditResult,
   type EventDraft,
   type ExhibitionDraft,
@@ -19,7 +25,7 @@ import { weekday } from '../../../src/domain/dates.ts';
 import { belarusHolidays } from '../../../src/domain/holidays.ts';
 import type { DataFile } from '../../../src/domain/types.ts';
 import { parseDataFile, serializeDataFile } from '../../../src/storage/schema.ts';
-import fixture from '../../fixtures/v2-minimal.json' with { type: 'json' };
+import fixture from '../../fixtures/v3-minimal.json' with { type: 'json' };
 
 const base = fixture as DataFile;
 
@@ -48,6 +54,8 @@ const exhibitionDraft: ExhibitionDraft = {
   defaultCity: 'Минск',
   defaultCountryId: null,
   defaultColor: '#F7E8A4',
+  directionId: null,
+  groupIds: [],
 };
 
 describe('events', () => {
@@ -151,6 +159,86 @@ describe('exhibitions', () => {
     expect(deleteExhibition(base, 'nope')).toMatchObject({ error: 'notFound' });
     const unused = data(deleteEvent(base, 'ev-a'));
     expect(data(deleteExhibition(unused, 'ex-a')).exhibitions).toEqual([]);
+  });
+});
+
+describe('directions and groups (SPEC 4.1, 5.5)', () => {
+  /** Base data with directions T, F and groups A, B; the exhibition has T and both groups. */
+  function withLayers(): DataFile {
+    let d = data(saveDirection(base, 'dT', ' Транспорт '));
+    d = data(saveDirection(d, 'dF', 'Еда'));
+    d = data(saveGroup(d, 'gA', 'А'));
+    d = data(saveGroup(d, 'gB', 'Б'));
+    return data(
+      saveExhibition(d, 'ex-a', {
+        ...exhibitionDraft,
+        name: 'Test Expo',
+        directionId: 'dT',
+        groupIds: ['gA', 'gB', 'gA'],
+      }),
+    );
+  }
+
+  it('adds directions at the end with trimmed, unique names', () => {
+    const d = withLayers();
+    expect(sortedDirections(d.directions)).toEqual([
+      { id: 'dT', name: 'Транспорт', order: 0 },
+      { id: 'dF', name: 'Еда', order: 1 },
+    ]);
+    expect(saveDirection(d, 'x', 'транспорт')).toMatchObject({ error: 'nameTaken' });
+    expect(saveDirection(d, 'x', '  ')).toMatchObject({ error: 'nameRequired' });
+    expect(sortedDirections(data(saveDirection(d, 'dT', 'Логистика')).directions)[0]).toEqual({
+      id: 'dT',
+      name: 'Логистика',
+      order: 0,
+    });
+  });
+
+  it('moves a direction up and down; nothing changes at the ends', () => {
+    const d = withLayers();
+    const moved = data(moveDirection(d, 'dF', -1));
+    expect(sortedDirections(moved.directions).map((x) => x.id)).toEqual(['dF', 'dT']);
+    expect(sortedDirections(moved.directions).map((x) => x.order)).toEqual([0, 1]);
+    expect(data(moveDirection(d, 'dT', -1))).toBe(d);
+    expect(data(moveDirection(d, 'dF', 1))).toBe(d);
+    expect(moveDirection(d, 'nope', 1)).toMatchObject({ error: 'notFound' });
+  });
+
+  it('adds and renames groups with unique names', () => {
+    const d = withLayers();
+    expect(d.groups.map((g) => g.name)).toEqual(['А', 'Б']);
+    expect(saveGroup(d, 'x', 'а')).toMatchObject({ error: 'nameTaken' });
+    expect(saveGroup(d, 'x', '')).toMatchObject({ error: 'nameRequired' });
+    expect(data(saveGroup(d, 'gA', 'В')).groups.map((g) => g.name)).toEqual(['В', 'Б']);
+  });
+
+  it('stores the exhibition direction and groups without duplicates', () => {
+    const x = withLayers().exhibitions[0];
+    expect(x).toMatchObject({ directionId: 'dT', groupIds: ['gA', 'gB'] });
+  });
+
+  it('refuses an unknown direction or group', () => {
+    const d = withLayers();
+    expect(saveExhibition(d, 'n', { ...exhibitionDraft, directionId: 'zz' })).toMatchObject({
+      error: 'unknownDirection',
+    });
+    expect(saveExhibition(d, 'n', { ...exhibitionDraft, groupIds: ['gA', 'zz'] })).toMatchObject({
+      error: 'unknownGroup',
+    });
+  });
+
+  it('deleting a direction in use clears it on its exhibitions and renumbers the rest', () => {
+    const d = data(deleteDirection(withLayers(), 'dT'));
+    expect(d.directions).toEqual([{ id: 'dF', name: 'Еда', order: 0 }]);
+    expect(d.exhibitions[0]?.directionId).toBeNull();
+    expect(deleteDirection(d, 'dT')).toMatchObject({ error: 'notFound' });
+  });
+
+  it('deleting a group in use removes it from its exhibitions', () => {
+    const d = data(deleteGroup(withLayers(), 'gA'));
+    expect(d.groups.map((g) => g.id)).toEqual(['gB']);
+    expect(d.exhibitions[0]?.groupIds).toEqual(['gB']);
+    expect(deleteGroup(d, 'gA')).toMatchObject({ error: 'notFound' });
   });
 });
 

@@ -1,5 +1,6 @@
 import { useId, useState, type SyntheticEvent } from 'react';
-import type { ExhibitionDraft } from '../../domain/editing.ts';
+import { sortedDirections, type ExhibitionDraft } from '../../domain/editing.ts';
+import { sortedGroups } from '../../domain/layers.ts';
 import { PALETTE } from '../../domain/palette.ts';
 import type { DataFile, Exhibition } from '../../domain/types.ts';
 import { ru } from '../../i18n/ru.ts';
@@ -28,6 +29,8 @@ const EMPTY: ExhibitionDraft = {
   defaultCity: '',
   defaultCountryId: null,
   defaultColor: PALETTE[0].hex,
+  directionId: null,
+  groupIds: [],
 };
 
 /** Add / edit a catalogue exhibition (SPEC 5.5). */
@@ -133,6 +136,50 @@ export function ExhibitionForm({ data, exhibition, onClose }: ExhibitionFormProp
               patch({ defaultCountryId });
             }}
           />
+        </div>
+        <div className={form.row}>
+          <label className={form.field}>
+            <span className={form.label}>{ru.catalogue.direction}</span>
+            <select
+              className={form.input}
+              value={draft.directionId ?? ''}
+              onChange={(e) => {
+                const value = e.currentTarget.value;
+                patch({ directionId: value === '' ? null : value });
+              }}
+            >
+              <option value="">{ru.catalogue.noDirection}</option>
+              {sortedDirections(data.directions).map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <fieldset className={form.fieldset}>
+            <legend className={form.label}>{ru.catalogue.groups}</legend>
+            {data.groups.length === 0 ? (
+              <span className={controls.hint}>{ru.catalogue.noGroupsHint}</span>
+            ) : (
+              sortedGroups(data.groups).map((g) => (
+                <label key={g.id} className={form.check}>
+                  <input
+                    type="checkbox"
+                    checked={draft.groupIds.includes(g.id)}
+                    onChange={(e) => {
+                      const checked = e.currentTarget.checked;
+                      patch({
+                        groupIds: checked
+                          ? [...draft.groupIds, g.id]
+                          : draft.groupIds.filter((x) => x !== g.id),
+                      });
+                    }}
+                  />
+                  {g.name}
+                </label>
+              ))
+            )}
+          </fieldset>
         </div>
         <ColorPicker
           label={ru.catalogue.defaultColor}

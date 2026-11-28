@@ -1,5 +1,6 @@
 import { formatDateRange } from '../../domain/dateText.ts';
 import { eventsInPeriod } from '../../domain/eventList.ts';
+import { filterEvents } from '../../domain/layers.ts';
 import type { DataFile, Id } from '../../domain/types.ts';
 import { ru } from '../../i18n/ru.ts';
 import type { GridGeometry } from '../../layout/shapes.ts';
@@ -13,9 +14,12 @@ interface EventListProps {
   onOpen: (id: Id) => void;
 }
 
-/** Events of the visible period sorted by start date (SPEC 5.2); held ones greyed. */
+/**
+ * Events of the visible period sorted by start date (SPEC 5.2); held ones greyed. With a layer
+ * filter, only matching events (5.11).
+ */
 export function EventList({ data, grid, editable, onOpen }: EventListProps) {
-  const events = eventsInPeriod(data.events, grid.months);
+  const events = eventsInPeriod(filterEvents(data), grid.months);
   const exhibitions = new Map(data.exhibitions.map((x) => [x.id, x]));
   const countries = new Map(data.countries.map((c) => [c.id, c]));
   const c = ru.eventList.columns;

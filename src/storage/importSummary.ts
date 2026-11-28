@@ -6,6 +6,8 @@ export interface DataSummary {
   events: number;
   countries: number;
   holidays: number;
+  directions: number;
+  groups: number;
 }
 
 export function summarizeData(data: DataFile): DataSummary {
@@ -14,5 +16,7 @@ export function summarizeData(data: DataFile): DataSummary {
     events: data.events.length,
     countries: data.countries.length,
     holidays: data.holidays.length,
+    directions: data.directions.length,
+    groups: data.groups.length,
   };
 }

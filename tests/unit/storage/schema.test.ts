@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildSeed } from '../../../src/storage/seed.ts';
 import { parseDataFile, serializeDataFile } from '../../../src/storage/schema.ts';
 import type { RawData } from '../../../src/storage/migrations/index.ts';
-import fixture from '../../fixtures/v2-minimal.json' with { type: 'json' };
+import fixture from '../../fixtures/v3-minimal.json' with { type: 'json' };
 
 const seed = buildSeed({
   currentYear: 2026,
@@ -31,7 +31,7 @@ function item(raw: RawData, key: string, i = 0): RawData {
 }
 
 describe('parseDataFile', () => {
-  it('accepts the v2 fixture unchanged', () => {
+  it('accepts the v3 fixture unchanged', () => {
     const r = parseDataFile(JSON.stringify(fixture));
     expect(r).toEqual({ kind: 'ok', data: fixture, migratedFrom: null });
   });
@@ -46,6 +46,23 @@ describe('parseDataFile', () => {
       withChange((raw) => ((raw.settings as RawData).weekendTint = '#E4DFF6')),
     );
     expect(r.kind === 'ok' && r.data.settings.weekendTint).toBe('#E4DFF6');
+  });
+
+  it('accepts directions, groups and a layer filter with stale entries', () => {
+    const r = parseDataFile(
+      withChange((raw) => {
+        raw.directions = [{ id: 'd1', name: 'Транспорт', order: 0 }];
+        raw.groups = [{ id: 'g1', name: 'Главные' }];
+        Object.assign(item(raw, 'exhibitions'), { directionId: 'd1', groupIds: ['g1'] });
+        (raw.settings as RawData).layers = {
+          directionIds: ['d1', null, 'gone'],
+          groupIds: ['gone'],
+          cities: ['Нигде'],
+        };
+      }),
+    );
+    expect(r.kind).toBe('ok');
+    expect(r.kind === 'ok' && r.data.settings.layers.directionIds).toEqual(['d1', null, 'gone']);
   });
 
   it('strips unknown fields', () => {
@@ -123,6 +140,44 @@ describe('parseDataFile', () => {
     ],
     ['duplicate id', (raw: RawData) => (item(raw, 'events').id = 'ex-a'), 'events.0.id'],
     [
+      'unknown direction',
+      (raw: RawData) => (item(raw, 'exhibitions').directionId = 'nope'),
+      'exhibitions.0.directionId',
+    ],
+    [
+      'unknown group',
+      (raw: RawData) => (item(raw, 'exhibitions').groupIds = ['nope']),
+      'exhibitions.0.groupIds.0',
+    ],
+    [
+      'duplicate group ids',
+      (raw: RawData) => {
+        raw.groups = [{ id: 'g1', name: 'A' }];
+        item(raw, 'exhibitions').groupIds = ['g1', 'g1'];
+      },
+      'exhibitions.0.groupIds',
+    ],
+    [
+      'direction id used by a group',
+      (raw: RawData) => {
+        raw.directions = [{ id: 'x1', name: 'A', order: 0 }];
+        raw.groups = [{ id: 'x1', name: 'B' }];
+      },
+      'groups.0.id',
+    ],
+    [
+      'direction without order',
+      (raw: RawData) => (raw.directions = [{ id: 'd1', name: 'A' }]),
+      'directions.0.order',
+    ],
+    ['missing groups', (raw: RawData) => delete raw.groups, 'groups'],
+    [
+      'bad layer cities',
+      (raw: RawData) =>
+        ((raw.settings as RawData).layers = { directionIds: [], groupIds: [], cities: [1] }),
+      'settings.layers.cities.0',
+    ],
+    [
       'image that is not PNG or SVG',
       (raw: RawData) =>
         ((item(raw, 'countries', 1).flag as RawData).dataUrl = 'data:image/gif;base64,'),
@@ -139,14 +194,14 @@ describe('parseDataFile', () => {
   });
 
   it('opens a newer version read-only when it still has the current shape', () => {
-    const r = parseDataFile(withChange((raw) => (raw.schemaVersion = 3)));
-    expect(r).toEqual({ kind: 'newer', data: fixture, version: 3 });
+    const r = parseDataFile(withChange((raw) => (raw.schemaVersion = 4)));
+    expect(r).toEqual({ kind: 'newer', data: fixture, version: 4 });
   });
 
   it('rejects a newer version that no longer has the current shape', () => {
     const r = parseDataFile(
       withChange((raw) => {
-        raw.schemaVersion = 4;
+        raw.schemaVersion = 5;
         delete raw.events;
       }),
     );
@@ -154,27 +209,27 @@ describe('parseDataFile', () => {
   });
 
   it('migrates an older version before validating it', () => {
-    // Pretend the app is at version 3, where events gained a field; the v2 fixture is "old".
+    // Pretend the app is at version 4, where events gained a field; the v3 fixture is "old".
     const r = parseDataFile(JSON.stringify(fixture), {
-      currentVersion: 3,
-      migrations: { 2: (raw) => ({ ...raw, schemaVersion: 3, migrated: true }) },
+      currentVersion: 4,
+      migrations: { 3: (raw) => ({ ...raw, schemaVersion: 4, migrated: true }) },
     });
     expect(r.kind).toBe('ok');
-    expect(r.kind === 'ok' && r.migratedFrom).toBe(2);
+    expect(r.kind === 'ok' && r.migratedFrom).toBe(3);
   });
 
   it('reports a failed migration as invalid', () => {
-    const r = parseDataFile(JSON.stringify(fixture), { currentVersion: 3, migrations: {} });
+    const r = parseDataFile(JSON.stringify(fixture), { currentVersion: 4, migrations: {} });
     expect(r).toEqual({
       kind: 'invalid',
-      issues: ['schemaVersion: MigrationError: No migration from version 2'],
+      issues: ['schemaVersion: MigrationError: No migration from version 3'],
     });
   });
 
   it('reports a migrated file that fails validation as invalid', () => {
     const r = parseDataFile(JSON.stringify(fixture), {
-      currentVersion: 3,
-      migrations: { 2: (raw) => ({ ...raw, schemaVersion: 3, events: null }) },
+      currentVersion: 4,
+      migrations: { 3: (raw) => ({ ...raw, schemaVersion: 4, events: null }) },
     });
     expect(r.kind).toBe('invalid');
   });

@@ -72,6 +72,8 @@ export function buildBigData(): DataFile {
       defaultCity: `City ${String(i % 40)}`,
       defaultCountryId: countryIds[i % countryIds.length] ?? null,
       defaultColor: COLORS[i % COLORS.length] ?? '#D2D2D2',
+      directionId: null,
+      groupIds: [],
     });
   }
   const events: Event[] = [];

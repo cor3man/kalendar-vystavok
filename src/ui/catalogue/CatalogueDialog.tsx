@@ -1,16 +1,18 @@
-import { useId, useState, type KeyboardEvent } from 'react';
+import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ru } from '../../i18n/ru.ts';
 import { useCalendarStore } from '../../state/storeContext.ts';
 import controls from '../common/controls.module.css';
 import { Dialog } from '../common/Dialog.tsx';
 import styles from './catalogue.module.css';
 import { CountriesTab } from './CountriesTab.tsx';
+import { DirectionsTab } from './DirectionsTab.tsx';
 import { ExhibitionsTab } from './ExhibitionsTab.tsx';
+import { GroupsTab } from './GroupsTab.tsx';
 
-type Tab = 'exhibitions' | 'countries';
-const TABS: readonly Tab[] = ['exhibitions', 'countries'];
+type Tab = 'exhibitions' | 'countries' | 'directions' | 'groups';
+const TABS: readonly Tab[] = ['exhibitions', 'countries', 'directions', 'groups'];
 
-/** SPEC 5.5: exhibitions and countries in two tabs (a modal dialog, approved M4). */
+/** SPEC 5.5: exhibitions, countries, directions and groups in tabs (a modal dialog). */
 export function CatalogueDialog({ onClose }: { onClose: () => void }) {
   const id = useId();
   const data = useCalendarStore((s) => s.data);
@@ -20,12 +22,24 @@ export function CatalogueDialog({ onClose }: { onClose: () => void }) {
   function onTabKey(e: KeyboardEvent<HTMLButtonElement>) {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
-    const next = TABS[(TABS.indexOf(tab) + 1) % TABS.length] ?? 'exhibitions';
+    const step = e.key === 'ArrowRight' ? 1 : TABS.length - 1;
+    const next = TABS[(TABS.indexOf(tab) + step) % TABS.length] ?? 'exhibitions';
     setTab(next);
     document.getElementById(`${id}-${next}`)?.focus();
   }
 
-  const label = { exhibitions: ru.catalogue.exhibitionsTab, countries: ru.catalogue.countriesTab };
+  const label: Record<Tab, string> = {
+    exhibitions: ru.catalogue.exhibitionsTab,
+    countries: ru.catalogue.countriesTab,
+    directions: ru.catalogue.directionsTab,
+    groups: ru.catalogue.groupsTab,
+  };
+  const panel: Record<Tab, () => ReactNode> = {
+    exhibitions: () => <ExhibitionsTab data={data} />,
+    countries: () => <CountriesTab data={data} />,
+    directions: () => <DirectionsTab data={data} />,
+    groups: () => <GroupsTab data={data} />,
+  };
   return (
     <Dialog
       title={ru.catalogue.title}
@@ -59,7 +73,7 @@ export function CatalogueDialog({ onClose }: { onClose: () => void }) {
         ))}
       </div>
       <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${tab}`}>
-        {tab === 'exhibitions' ? <ExhibitionsTab data={data} /> : <CountriesTab data={data} />}
+        {panel[tab]()}
       </div>
     </Dialog>
   );

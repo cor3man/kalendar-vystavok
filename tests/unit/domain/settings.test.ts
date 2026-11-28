@@ -5,7 +5,7 @@ import {
   startView,
   weekendFill,
 } from '../../../src/domain/settings.ts';
-import fixture from '../../fixtures/v2-minimal.json' with { type: 'json' };
+import fixture from '../../fixtures/v3-minimal.json' with { type: 'json' };
 import type { DataFile } from '../../../src/domain/types.ts';
 
 const settings = (fixture as DataFile).settings;

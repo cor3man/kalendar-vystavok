@@ -19,6 +19,13 @@ export function ExhibitionsTab({ data }: { data: DataFile }) {
   const [editing, setEditing] = useState<Editing>(null);
   const [problem, setProblem] = useState<Problem>(null);
   const countries = new Map(data.countries.map((c) => [c.id, c.name]));
+  const directions = new Map(data.directions.map((d) => [d.id, d.name]));
+  const groups = new Map(data.groups.map((g) => [g.id, g.name]));
+  const groupNames = (ids: readonly string[]) =>
+    ids
+      .map((g) => groups.get(g) ?? '')
+      .sort((a, b) => a.localeCompare(b, 'ru'))
+      .join(', ');
   const sorted = [...data.exhibitions].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
 
   function onDelete(id: Id) {
@@ -47,6 +54,8 @@ export function ExhibitionsTab({ data }: { data: DataFile }) {
               <th scope="col">{ru.catalogue.defaultCity}</th>
               <th scope="col">{ru.catalogue.defaultCountry}</th>
               <th scope="col">{ru.catalogue.defaultColor}</th>
+              <th scope="col">{ru.catalogue.direction}</th>
+              <th scope="col">{ru.catalogue.groups}</th>
               <th scope="col">{ru.catalogue.events}</th>
               <th scope="col">
                 <span className={form.visuallyHidden}>{ru.common.edit}</span>
@@ -72,6 +81,12 @@ export function ExhibitionsTab({ data }: { data: DataFile }) {
                 <td>
                   <span className={form.swatch} style={{ background: x.defaultColor }} />
                 </td>
+                <td>
+                  {x.directionId === null
+                    ? ru.catalogue.noDirection
+                    : (directions.get(x.directionId) ?? '')}
+                </td>
+                <td>{groupNames(x.groupIds)}</td>
                 <td>{eventsUsingExhibition(data, x.id).length}</td>
                 <td className={styles.actions}>
                   <button

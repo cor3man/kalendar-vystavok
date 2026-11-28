@@ -4,7 +4,10 @@ import type { DataFile } from '../domain/types.ts';
 
 export const HISTORY_LIMIT = 20;
 
-export type Snapshot = Pick<DataFile, 'countries' | 'exhibitions' | 'events' | 'holidays'>;
+export type Snapshot = Pick<
+  DataFile,
+  'countries' | 'exhibitions' | 'events' | 'holidays' | 'directions' | 'groups'
+>;
 
 export interface History {
   /** Oldest first. */
@@ -21,6 +24,8 @@ export function snapshotOf(data: DataFile): Snapshot {
     exhibitions: data.exhibitions,
     events: data.events,
     holidays: data.holidays,
+    directions: data.directions,
+    groups: data.groups,
   };
 }
 

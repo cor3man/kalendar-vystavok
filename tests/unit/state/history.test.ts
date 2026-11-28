@@ -10,7 +10,14 @@ import {
 import { createIdGenerator, ID_LENGTH } from '../../../src/state/ids.ts';
 
 function snap(n: number): Snapshot {
-  return { countries: [], exhibitions: [], events: [], holidays: [{ date: String(n), label: '' }] };
+  return {
+    countries: [],
+    exhibitions: [],
+    events: [],
+    holidays: [{ date: String(n), label: '' }],
+    directions: [],
+    groups: [],
+  };
 }
 
 describe('history', () => {

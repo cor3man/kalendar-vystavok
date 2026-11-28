@@ -88,3 +88,9 @@
   justify-content: flex-end;
   margin-top: var(--space-3);
 }
+
+/* Direction ↑ / ↓: targets of at least 24 px (WCAG 2.5.8). */
+.move {
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+}

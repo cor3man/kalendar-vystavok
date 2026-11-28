@@ -11,7 +11,7 @@ import { DATA_FILE_NAME } from '../../../src/storage/backupPolicy.ts';
 import { createMemoryStorage, type MemoryStorage } from '../../../src/storage/memoryStorage.ts';
 import { parseDataFile, serializeDataFile } from '../../../src/storage/schema.ts';
 import type { StorageStatus } from '../../../src/storage/Storage.ts';
-import fixture from '../../fixtures/v2-minimal.json' with { type: 'json' };
+import fixture from '../../fixtures/v3-minimal.json' with { type: 'json' };
 
 const base = fixture as DataFile;
 const START = new Date(2027, 2, 14, 10, 0, 0).getTime();
@@ -444,6 +444,8 @@ describe('editing and undo', () => {
       defaultCity: '',
       defaultCountryId: null,
       defaultColor: '#D2D2D2',
+      directionId: null,
+      groupIds: [],
     };
     expect(s().saveExhibition(null, exhibition).ok).toBe(true);
     expect(s().saveCountry(null, { name: 'Казахстан', flag: null }).ok).toBe(true);
@@ -604,5 +606,130 @@ describe('settings (SPEC 5.10)', () => {
     await openWith();
     store.getState().saveEvent({ id: null, draft: { ...draft, exhibitionId: 'nope' } });
     expect(store.getState().data?.settings.recentColors).toEqual([]);
+  });
+});
+
+function exhibitionDraftFor(name: string) {
+  return {
+    name,
+    shortName: name,
+    logo: null,
+    defaultCity: '',
+    defaultCountryId: null,
+    defaultColor: '#D2D2D2',
+    directionId: null,
+    groupIds: [],
+  };
+}
+
+describe('directions, groups and layers (SPEC 4.1, 5.5, 5.11)', () => {
+  const s = () => store.getState();
+  const layers = () => s().data?.settings.layers;
+
+  /** Opens the fixture, adds directions T, F and group A, and puts the exhibition in T and A. */
+  async function openWithLayers() {
+    await openWith();
+    expect(s().saveDirection(null, 'Транспорт')).toEqual({ ok: true, id: 'id-1' });
+    expect(s().saveDirection(null, 'Еда')).toEqual({ ok: true, id: 'id-2' });
+    expect(s().saveGroup(null, 'Главные')).toEqual({ ok: true, id: 'id-3' });
+    const x = s().data?.exhibitions[0];
+    if (x === undefined) throw new Error('fixture has an exhibition');
+    expect(s().saveExhibition(x.id, { ...x, directionId: 'id-1', groupIds: ['id-3'] }).ok).toBe(
+      true,
+    );
+  }
+
+  it('adds, renames, moves and deletes, each as one undo step', async () => {
+    await openWithLayers();
+    expect(s().history.past).toHaveLength(4);
+    expect(s().moveDirection('id-2', -1).ok).toBe(true);
+    expect(s().data?.directions.find((d) => d.id === 'id-2')?.order).toBe(0);
+    expect(s().saveGroup('id-3', 'Важные').ok).toBe(true);
+    expect(s().history.past).toHaveLength(6);
+    s().undo();
+    s().undo();
+    expect(s().data?.groups[0]?.name).toBe('Главные');
+    expect(s().data?.directions.find((d) => d.id === 'id-1')?.order).toBe(0);
+    s().redo();
+    expect(s().data?.directions.find((d) => d.id === 'id-2')?.order).toBe(0);
+  });
+
+  it('does not record a move at the end of the list', async () => {
+    await openWithLayers();
+    expect(s().moveDirection('id-2', 1).ok).toBe(true);
+    expect(s().history.past).toHaveLength(4);
+  });
+
+  it('refuses a duplicate name', async () => {
+    await openWithLayers();
+    expect(s().saveDirection(null, 'еда')).toEqual({ ok: false, error: 'nameTaken' });
+    expect(s().saveGroup(null, ' главные ')).toEqual({ ok: false, error: 'nameTaken' });
+  });
+
+  it('deleting a direction or group in use clears the references in one undo step', async () => {
+    await openWithLayers();
+    expect(s().deleteDirection('id-1').ok).toBe(true);
+    expect(s().deleteGroup('id-3').ok).toBe(true);
+    expect(s().data?.exhibitions[0]).toMatchObject({ directionId: null, groupIds: [] });
+    s().undo();
+    expect(s().data?.exhibitions[0]).toMatchObject({ directionId: null, groupIds: ['id-3'] });
+    s().undo();
+    expect(s().data?.exhibitions[0]).toMatchObject({ directionId: 'id-1', groupIds: ['id-3'] });
+  });
+
+  it('skips ids already used by directions and groups', async () => {
+    await openWith();
+    expect(s().saveGroup(null, 'A')).toEqual({ ok: true, id: 'id-1' });
+    // Restart the generator: id-1 is taken by the group, so the direction gets id-2.
+    idCounter = 0;
+    expect(s().saveDirection(null, 'B')).toEqual({ ok: true, id: 'id-2' });
+    idCounter = 0;
+    expect(s().saveExhibition(null, { ...exhibitionDraftFor('C') })).toEqual({
+      ok: true,
+      id: 'id-3',
+    });
+  });
+
+  it('saves the layer filter without an undo step, in panel order', async () => {
+    await openWithLayers();
+    const before = s().history.past.length;
+    s().setLayers({ directionIds: [null, 'id-1'], groupIds: [], cities: ['москва'] });
+    expect(layers()).toEqual({ directionIds: ['id-1', null], groupIds: [], cities: ['Москва'] });
+    expect(s().history.past).toHaveLength(before);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(onDisk().settings.layers).toEqual(layers());
+  });
+
+  it('drops filter entries that no longer exist, also through undo', async () => {
+    await openWithLayers();
+    s().setLayers({ directionIds: ['id-1', 'id-2'], groupIds: ['id-3'], cities: ['Москва'] });
+    s().deleteDirection('id-1');
+    s().deleteEvent('ev-a');
+    expect(layers()).toEqual({ directionIds: ['id-2'], groupIds: ['id-3'], cities: [] });
+    s().undo();
+    s().undo();
+    // Settings are not undone (SPEC 4.3): the direction is back, its checkbox is not.
+    expect(s().data?.directions.some((d) => d.id === 'id-1')).toBe(true);
+    expect(layers()).toEqual({ directionIds: ['id-2'], groupIds: ['id-3'], cities: [] });
+  });
+
+  it('drops stale entries of a loaded file', async () => {
+    await openWith({
+      ...base,
+      settings: {
+        ...base.settings,
+        layers: { directionIds: ['gone', null], groupIds: ['gone'], cities: ['Нигде', 'Москва'] },
+      },
+    });
+    expect(layers()).toEqual({ directionIds: [null], groupIds: [], cities: ['Москва'] });
+  });
+
+  it('applies the filter read-only without writing it', async () => {
+    await openWith(base, { owner: false });
+    s().setLayers({ directionIds: [null], groupIds: [], cities: [] });
+    expect(layers()?.directionIds).toEqual([null]);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(onDisk().settings.layers.directionIds).toEqual([]);
+    expect(hasUnsavedChanges(s())).toBe(false);
   });
 });
