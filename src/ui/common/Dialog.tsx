@@ -44,6 +44,9 @@ export function Dialog({ title, onClose, children, actions, testId, wide = false
       aria-labelledby={titleId}
       data-testid={testId}
       onCancel={(e) => {
+        // A dismissed file picker fires a bubbling `cancel` at its <input type="file">; only the
+        // dialog's own cancel (Esc) closes it.
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         // React passes the event up the component tree, i.e. to a dialog this one was opened
         // from (the catalogue under the exhibition form); Esc closes only the topmost dialog.
