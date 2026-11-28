@@ -108,7 +108,7 @@ const byPath = (a: LogoFile, b: LogoFile) => a.path.localeCompare(b.path, 'ru');
  * file without a result counts as unreadable.
  */
 export function buildReport(
-  data: Pick<DataFile, 'exhibitions'>,
+  data: { exhibitions: readonly Exhibition[] },
   plan: MatchPlan,
   decoded: ReadonlyMap<string, DecodedLogo>,
   skipped: number,

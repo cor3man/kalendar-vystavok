@@ -36,7 +36,7 @@ export interface ZipEntry {
 }
 
 export type EntryData =
-  { ok: true; bytes: Uint8Array } | { ok: false; error: 'tooLarge' | 'unreadable' };
+  { ok: true; bytes: Uint8Array<ArrayBuffer> } | { ok: false; error: 'tooLarge' | 'unreadable' };
 
 const SIG_EOCD = 0x06054b50;
 const SIG_CENTRAL = 0x02014b50;

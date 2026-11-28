@@ -1,23 +1,31 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { reportLogos, type LogoReport } from '../../domain/logoImport.ts';
 import type { DataFile, Event, Exhibition, Id } from '../../domain/types.ts';
 import { eventsUsingExhibition } from '../../domain/validation.ts';
 import { ru } from '../../i18n/ru.ts';
-import { useStoreApi } from '../../state/storeContext.ts';
+import { isWritable } from '../../state/store.ts';
+import { useCalendarStore, useStoreApi } from '../../state/storeContext.ts';
 import controls from '../common/controls.module.css';
 import { editErrorText } from '../common/editErrorText.ts';
 import form from '../common/form.module.css';
 import styles from './catalogue.module.css';
 import { ExhibitionForm } from './ExhibitionForm.tsx';
 import { InUseMessage } from './InUseMessage.tsx';
+import { LogoImportDialog } from './LogoImportDialog.tsx';
+import { readLogoZip } from './logoZipImport.ts';
 
 type Editing = { kind: 'new' } | { kind: 'edit'; exhibition: Exhibition } | null;
 type Problem = { kind: 'inUse'; events: Event[] } | { kind: 'text'; text: string } | null;
+type LogoImport = { kind: 'reading' } | { kind: 'report'; report: LogoReport } | null;
 
 /** SPEC 5.5 exhibitions tab: logo, name, short name, defaults, number of events. */
 export function ExhibitionsTab({ data }: { data: DataFile }) {
   const store = useStoreApi();
   const [editing, setEditing] = useState<Editing>(null);
   const [problem, setProblem] = useState<Problem>(null);
+  const [logoImport, setLogoImport] = useState<LogoImport>(null);
+  const editable = useCalendarStore(isWritable);
+  const zipInput = useRef<HTMLInputElement>(null);
   const countries = new Map(data.countries.map((c) => [c.id, c.name]));
   const directions = new Map(data.directions.map((d) => [d.id, d.name]));
   const groups = new Map(data.groups.map((g) => [g.id, g.name]));
@@ -34,6 +42,24 @@ export function ExhibitionsTab({ data }: { data: DataFile }) {
     else if (outcome.error === 'inUse')
       setProblem({ kind: 'inUse', events: eventsUsingExhibition(data, id) });
     else setProblem({ kind: 'text', text: editErrorText(outcome.error) });
+  }
+
+  /** SPEC 5.12: read the archive into a report; nothing changes until «Применить». */
+  async function onZip(file: File) {
+    setProblem(null);
+    setLogoImport({ kind: 'reading' });
+    try {
+      const result = await readLogoZip(file, data.exhibitions);
+      if (result.ok) {
+        setLogoImport({ kind: 'report', report: result.report });
+        return;
+      }
+      setProblem({ kind: 'text', text: ru.logoImport[result.error] });
+    } catch (e) {
+      console.error(e);
+      setProblem({ kind: 'text', text: ru.logoImport.archiveUnreadable });
+    }
+    setLogoImport(null);
   }
 
   return (
@@ -116,6 +142,32 @@ export function ExhibitionsTab({ data }: { data: DataFile }) {
         </table>
       </div>
       <div className={styles.toolbar}>
+        {logoImport?.kind === 'reading' && (
+          <span className={styles.importStatus} role="status">
+            {ru.logoImport.reading}
+          </span>
+        )}
+        <button
+          type="button"
+          className={controls.button}
+          title={ru.logoImport.hint}
+          disabled={!editable || logoImport !== null}
+          onClick={() => zipInput.current?.click()}
+        >
+          {ru.logoImport.open}
+        </button>
+        <input
+          ref={zipInput}
+          className={form.fileInput}
+          type="file"
+          accept=".zip,application/zip,application/x-zip-compressed"
+          data-testid="logo-zip-input"
+          onChange={(e) => {
+            const file = e.currentTarget.files?.[0];
+            e.currentTarget.value = '';
+            if (file !== undefined) void onZip(file);
+          }}
+        />
         <button
           type="button"
           className={controls.button}
@@ -132,6 +184,18 @@ export function ExhibitionsTab({ data }: { data: DataFile }) {
           exhibition={editing.kind === 'edit' ? editing.exhibition : null}
           onClose={() => {
             setEditing(null);
+          }}
+        />
+      )}
+      {logoImport?.kind === 'report' && (
+        <LogoImportDialog
+          report={logoImport.report}
+          onApply={() => {
+            store.getState().applyLogos(reportLogos(logoImport.report));
+            setLogoImport(null);
+          }}
+          onClose={() => {
+            setLogoImport(null);
           }}
         />
       )}
