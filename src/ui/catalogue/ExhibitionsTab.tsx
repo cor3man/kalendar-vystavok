@@ -151,8 +151,13 @@ export function ExhibitionsTab({ data }: { data: DataFile }) {
           type="button"
           className={controls.button}
           title={ru.logoImport.hint}
-          disabled={!editable || logoImport !== null}
-          onClick={() => zipInput.current?.click()}
+          // Not `disabled` while reading: a disabled button loses the focus, and the report
+          // dialog must return it here (SPEC 5.9).
+          disabled={!editable}
+          aria-disabled={logoImport !== null}
+          onClick={() => {
+            if (logoImport === null) zipInput.current?.click();
+          }}
         >
           {ru.logoImport.open}
         </button>

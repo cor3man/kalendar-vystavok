@@ -96,12 +96,7 @@
   min-height: 1.75rem;
 }
 
-/* Logo import report (SPEC 5.12). */
-.report {
-  max-height: 60vh;
-  overflow-y: auto;
-}
-
+/* Logo import report (SPEC 5.12); the dialog itself scrolls. */
 .reportSection + .reportSection {
   margin-top: var(--space-3);
 }

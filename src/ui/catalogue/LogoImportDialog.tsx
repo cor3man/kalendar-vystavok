@@ -57,7 +57,7 @@ export function LogoImportDialog({ report, onApply, onClose }: LogoImportDialogP
         )
       }
     >
-      <div className={styles.report}>
+      <div>
         {changes === 0 && <p>{t.nothingMatched}</p>}
         {report.additions.length > 0 && (
           <Section title={t.additions} testId="logo-additions">
