@@ -14,7 +14,9 @@ describe('buildSeed', () => {
   it('has the header fields and settings', () => {
     expect(seed).toMatchObject({
       app: 'kalendar-vystavok',
-      schemaVersion: 2,
+      schemaVersion: 3,
+      directions: [],
+      groups: [],
       appVersion: '0.2.0',
       savedAt: '2026-11-20T10:00:00.000Z',
       settings: {
@@ -25,6 +27,7 @@ describe('buildSeed', () => {
         heldMark: 'show',
         startup: 'last',
         recentColors: [],
+        layers: { directionIds: [], groupIds: [], cities: [] },
       },
     });
   });

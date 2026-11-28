@@ -127,6 +127,8 @@ export function saveExhibition(data: DataFile, id: Id, draft: ExhibitionDraft): 
     defaultCity: draft.defaultCity.trim(),
     defaultCountryId: draft.defaultCountryId,
     defaultColor,
+    directionId: draft.directionId,
+    groupIds: draft.groupIds,
   };
   return ok({ ...data, exhibitions: upsert(data.exhibitions, exhibition) });
 }

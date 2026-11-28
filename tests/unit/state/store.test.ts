@@ -11,7 +11,7 @@ import { DATA_FILE_NAME } from '../../../src/storage/backupPolicy.ts';
 import { createMemoryStorage, type MemoryStorage } from '../../../src/storage/memoryStorage.ts';
 import { parseDataFile, serializeDataFile } from '../../../src/storage/schema.ts';
 import type { StorageStatus } from '../../../src/storage/Storage.ts';
-import fixture from '../../fixtures/v2-minimal.json' with { type: 'json' };
+import fixture from '../../fixtures/v3-minimal.json' with { type: 'json' };
 
 const base = fixture as DataFile;
 const START = new Date(2027, 2, 14, 10, 0, 0).getTime();
@@ -444,6 +444,8 @@ describe('editing and undo', () => {
       defaultCity: '',
       defaultCountryId: null,
       defaultColor: '#D2D2D2',
+      directionId: null,
+      groupIds: [],
     };
     expect(s().saveExhibition(null, exhibition).ok).toBe(true);
     expect(s().saveCountry(null, { name: 'Казахстан', flag: null }).ok).toBe(true);

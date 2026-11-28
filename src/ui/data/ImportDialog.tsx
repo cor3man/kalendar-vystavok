@@ -16,6 +16,8 @@ const COUNT_KEYS: readonly (keyof DataSummary)[] = [
   'events',
   'countries',
   'holidays',
+  'directions',
+  'groups',
 ];
 
 /** SPEC 4.7: counts per entity, then replace after confirmation. */

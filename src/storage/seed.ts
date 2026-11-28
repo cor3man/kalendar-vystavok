@@ -45,6 +45,8 @@ export function buildSeed({ currentYear, appVersion, savedAt }: SeedOptions): Da
       defaultCity: row.city,
       defaultCountryId: row.countryId,
       defaultColor: color,
+      directionId: null,
+      groupIds: [],
     });
     events.push({
       id: `ev-${row.key}-${eventYear(row.start)}`,
@@ -64,13 +66,21 @@ export function buildSeed({ currentYear, appVersion, savedAt }: SeedOptions): Da
 
   return {
     app: 'kalendar-vystavok',
-    schemaVersion: 2,
+    schemaVersion: 3,
     savedAt,
     appVersion,
     countries,
     exhibitions,
     events,
     holidays,
-    settings: { lastYear: 2027, lastFormat: 'year', ...DEFAULT_PREFERENCES, recentColors: [] },
+    directions: [],
+    groups: [],
+    settings: {
+      lastYear: 2027,
+      lastFormat: 'year',
+      ...DEFAULT_PREFERENCES,
+      recentColors: [],
+      layers: { directionIds: [], groupIds: [], cities: [] },
+    },
   };
 }

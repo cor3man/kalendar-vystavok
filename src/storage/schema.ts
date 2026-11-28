@@ -33,6 +33,20 @@ const exhibition = z.object({
   defaultCity: z.string(),
   defaultCountryId: id.nullable(),
   defaultColor: hexColor,
+  directionId: id.nullable(),
+  groupIds: z.array(id).refine((list) => new Set(list).size === list.length, {
+    message: 'Duplicate group id',
+  }),
+});
+
+const direction = z.object({ id, name: z.string(), order: z.number().int() });
+const group = z.object({ id, name: z.string() });
+
+/** Unknown ids and cities are allowed here: the store drops them silently (SPEC 5.11). */
+const layers = z.object({
+  directionIds: z.array(id.nullable()),
+  groupIds: z.array(id),
+  cities: z.array(z.string()),
 });
 
 const event = z
@@ -64,6 +78,8 @@ const body = z
     exhibitions: z.array(exhibition),
     events: z.array(event),
     holidays: z.array(holiday),
+    directions: z.array(direction),
+    groups: z.array(group),
     settings: z.object({
       lastYear: z.number().int(),
       lastFormat: z.enum(['year', 'h1', 'h2', 'split']),
@@ -77,6 +93,7 @@ const body = z
         .refine((list) => new Set(list.map((c) => c.toUpperCase())).size === list.length, {
           message: 'Duplicate colour',
         }),
+      layers,
     }),
   })
   .superRefine((d, ctx) => {
@@ -85,6 +102,8 @@ const body = z
       ['countries', d.countries],
       ['exhibitions', d.exhibitions],
       ['events', d.events],
+      ['directions', d.directions],
+      ['groups', d.groups],
     ] as const;
     for (const [key, list] of lists) {
       list.forEach((item, i) => {
@@ -100,7 +119,25 @@ const body = z
     }
     const countryIds = new Set(d.countries.map((c) => c.id));
     const exhibitionIds = new Set(d.exhibitions.map((x) => x.id));
+    const directionIds = new Set(d.directions.map((x) => x.id));
+    const groupIds = new Set(d.groups.map((x) => x.id));
     d.exhibitions.forEach((x, i) => {
+      if (x.directionId !== null && !directionIds.has(x.directionId)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `Unknown direction ${x.directionId}`,
+          path: ['exhibitions', i, 'directionId'],
+        });
+      }
+      x.groupIds.forEach((g, j) => {
+        if (!groupIds.has(g)) {
+          ctx.addIssue({
+            code: 'custom',
+            message: `Unknown group ${g}`,
+            path: ['exhibitions', i, 'groupIds', j],
+          });
+        }
+      });
       if (x.defaultCountryId !== null && !countryIds.has(x.defaultCountryId)) {
         ctx.addIssue({
           code: 'custom',

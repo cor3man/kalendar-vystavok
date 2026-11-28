@@ -14,6 +14,7 @@ export const DEFAULT_PREFERENCES = {
   heldMark: 'show',
   startup: 'last',
   recentColors: [],
+  layers: { directionIds: [], groupIds: [], cities: [] },
 } as const satisfies Omit<Settings, 'lastYear' | 'lastFormat'>;
 
 /** The settings a user changes in the «Настройки» dialog. */

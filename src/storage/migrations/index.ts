@@ -2,14 +2,15 @@
 
 import type { Migration, RawData } from './types.ts';
 import { v1ToV2 } from './v1ToV2.ts';
+import { v2ToV3 } from './v2ToV3.ts';
 
 export type { Migration, RawData } from './types.ts';
 
 /** Schema version written by this app version. */
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 /** Steps keyed by the version they upgrade from. */
-export const MIGRATIONS: Readonly<Record<number, Migration>> = { 1: v1ToV2 };
+export const MIGRATIONS: Readonly<Record<number, Migration>> = { 1: v1ToV2, 2: v2ToV3 };
 
 export class MigrationError extends Error {
   override readonly name = 'MigrationError';

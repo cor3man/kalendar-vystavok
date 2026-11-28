@@ -28,6 +28,8 @@ const EMPTY: ExhibitionDraft = {
   defaultCity: '',
   defaultCountryId: null,
   defaultColor: PALETTE[0].hex,
+  directionId: null,
+  groupIds: [],
 };
 
 /** Add / edit a catalogue exhibition (SPEC 5.5). */

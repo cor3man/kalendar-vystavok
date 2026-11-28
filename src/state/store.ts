@@ -500,6 +500,9 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
             defaultCity: draft.city,
             defaultCountryId: draft.countryId,
             defaultColor: draft.color,
+            // SPEC 5.5: created from the event dialog with no direction and no groups.
+            directionId: null,
+            groupIds: [],
           });
           if (!created.ok) return created;
           data = created.data;

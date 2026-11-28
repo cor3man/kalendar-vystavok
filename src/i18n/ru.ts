@@ -221,6 +221,8 @@ export const ru = {
       events: 'Выставки в календаре',
       countries: 'Страны',
       holidays: 'Праздники',
+      directions: 'Направления',
+      groups: 'Группы',
     },
     changeFolder: 'Сменить папку',
     unsavedConfirm: 'Последние изменения не сохранены и будут потеряны. Всё равно сменить папку?',
