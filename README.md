@@ -8,7 +8,7 @@ Live build: <https://cor3man.github.io/kalendar-vystavok/>
 
 ## Development setup
 
-Requirements: Node.js 26 LTS (see `.nvmrc`), npm, and Java 21 or newer for the Firebase
+Requirements: Node.js 26 LTS (see `.nvmrc`), npm, and Java 25 or newer for the Firebase
 Emulator Suite (`npm run test:firebase`, part of `npm run check`).
 
 ```sh
@@ -109,7 +109,7 @@ UI strings live only in `src/i18n/ru.ts`.
 ## CI and deployment
 
 `.github/workflows/ci.yml` runs on every push and pull request:
-install → lint → format check → typecheck → unit tests → emulator tests (Java 21) → build →
+install → lint → format check → typecheck → unit tests → emulator tests (Java 25) → build →
 e2e against the build.
 On `main`, after CI passes, `dist/` is deployed to GitHub Pages. `release/2.0` is the 2.0
 integration branch: CI runs there but never deploys; milestone PRs target it.

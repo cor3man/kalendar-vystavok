@@ -676,7 +676,7 @@ The layout must be deterministic: the same input gives the same shapes, so it ca
 ### 6.4 Build, CI and deployment
 
 - Scripts: `dev`, `build`, `preview`, `test`, `test:e2e`, `lint`, `typecheck`, `format`.
-- CI on every push and pull request: install → lint → typecheck → unit tests → emulator tests (rules, adapter; Java 21) → build → e2e against the build (UI flows with `memoryStorage`, storage, login and offline flows against the emulators with a build in `emulator` mode).
+- CI on every push and pull request: install → lint → typecheck → unit tests → emulator tests (rules, adapter; Java 25 or newer, required by firebase-tools) → build → e2e against the build (UI flows with `memoryStorage`, storage, login and offline flows against the emulators with a build in `emulator` mode).
 - On `main`, after CI passes: deploy `dist/` to GitHub Pages. Vite `base` = `/kalendar-vystavok/`.
 - The app version comes from `package.json` and is shown in the Data screen and the footer.
 - Dependabot for npm and GitHub Actions, weekly.
@@ -815,7 +815,7 @@ The agent builds the app in milestones, in order (M0–M5 up to 1.0, M6–M8 for
 - [ ] Runtime dependency `firebase`; dev dependencies `firebase-tools`, `@firebase/rules-unit-testing`.
 - [ ] `.env.production` (web config, committed) and `.env.emulator` (`demo-kalendar`); `src/firebase/config.ts` refuses emulator mode unless the project id starts with `demo-`.
 - [ ] `firebase.json`, `firestore.rules` per 4.8 with the rules tests of 7.2; scripts `emulators`, `test:firebase` (part of `check`), `deploy:rules`.
-- [ ] CI runs the emulator tests (Java 21).
+- [ ] CI runs the emulator tests (Java 25).
 - [ ] `public/firebase-check.html` and its service-worker and precache exceptions removed.
 - [ ] Accepted when: `npm run check` and CI are green; no test reads `.env.production`; the rules deny everything outside 4.8.
 - [ ] Aleks: Google provider on, Email/Password off, allowlist documents created, rules deployed.
