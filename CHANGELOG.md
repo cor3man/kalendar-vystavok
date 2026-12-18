@@ -11,6 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
   (4.2), revision-checked saves (4.3), offline read-only mode (4.6), accounts and security rules
   (4.8), weekly off-site backups (4.9), start-up with timeouts (4.10, issue #19), login screen
   (5.13), emulator tests (7.2) and milestones M9–M12.
+- SPEC v2.0 review: Google sign-in only (popup); personal settings per user in `users/{uid}`,
+  only the weekend tint and the held mark shared; rules check access only; the scheduled backup
+  workflow lives in the private backup repo; milestones are pull requests into `release/2.0`.
 
 ## [1.4.0] — 2026-11-28 — M8 Logo import
 

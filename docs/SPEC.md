@@ -30,7 +30,8 @@ The app replaces hand-editing a PDF: the company's exhibition calendar is kept i
 **Added in v2.0** (milestones M9–M12, section 8)
 
 - Shared data in Cloud Firestore instead of the local data folder; every save checks a revision so users never overwrite each other silently (4.2, 4.3).
-- Sign-in with e-mail and password for allowlisted accounts only (4.8, 5.13).
+- Google sign-in for allowlisted accounts only (4.8, 5.13).
+- Personal view settings per user (year, format, layer filter, selection mode, recent colours, start-up); only the print look is shared (4.2).
 - Offline: the last loaded data is shown read-only (4.6).
 - A start-up that never hangs: every step has a timeout and a way out (4.10).
 - Weekly off-site backups by a GitHub Action (4.9).
@@ -38,7 +39,7 @@ The app replaces hand-editing a PDF: the company's exhibition calendar is kept i
 
 **Out of scope** — see Appendix E for the backlog.
 
-- Self sign-up and password reset in the app (Aleks manages the accounts in the Firebase console).
+- Any sign-in other than Google; managing the allowlist in the app (Aleks edits it in the Firebase console).
 - Live collaboration: changes saved by another user appear after a reload, not live (4.3).
 - Editing while offline (4.6).
 - Firebase Cloud Storage (it needs the paid plan) or any server code of our own.
@@ -56,10 +57,11 @@ The app replaces hand-editing a PDF: the company's exhibition calendar is kept i
 | Segment | The part of an event inside one month column. An event crossing a month boundary has two segments |
 | Primary segment | The longest segment of an event (earlier one on a tie). Only it shows city, flag and logo |
 | Lane | A vertical strip of a month column. Overlapping events share a column in equal lanes |
-| Account | A Firebase Auth user (e-mail and password) created by Aleks |
+| Account | A Google account signed in through Firebase Auth |
 | Allowlist | The e-mail addresses that may read and write the data (4.8) |
 | Main document | The Firestore document `data/main`: all data except images (4.2) |
 | Revision | A counter in the main document, raised by every save; detects concurrent saves (4.3) |
+| Personal settings | The view settings of one account, in `users/{uid}`, never revision-checked (4.2) |
 | Reference PDF | `docs/reference/KALENDAR_2027.pdf`, the hand-made calendar this app replaces |
 
 ## 2. Decisions
@@ -97,13 +99,13 @@ All design questions are settled; the agent must not reopen them without asking.
 | 27 | Directions and groups | One direction per exhibition, any number of user-managed groups; a layer filter by direction, group and city applies to the preview, the PDF and the lists (5.11) |
 | 28 | Logo import | Logos imported in bulk from a ZIP file, matched by file name to the exhibition name, applied only after a report is confirmed (5.12). Entry names without the UTF-8 flag are read as CP866 when they are not valid UTF-8 (Windows Explorer on a Russian PC). ZIP reading uses `fflate` (MIT, ~8 KB) for inflating; the app parses the archive directory itself (approved M8) |
 | 29 | Schema versions | Each milestone that changes `DataFile` bumps `schemaVersion` with a migration and a fixture test: M6 → v2, M7 → v3 (4.5) |
-| 30 | Accounts (v2.0) | Firebase Auth with e-mail and password. No sign-up in the app: Aleks creates the accounts (the secretary, Vlad, Aleks) in the Firebase console. Only signed-in users whose e-mail is on the allowlist can read or write; everything else is denied by the security rules (4.8) |
-| 31 | Firestore layout (v2.0) | `data/main` (everything except images, with a revision), `countries/{id}` (with the flag as a data URL), `logos/{exhibitionId}` (4.2) |
+| 30 | Accounts (v2.0) | Google sign-in only, through Firebase Auth with `signInWithPopup` (never redirect: it breaks on GitHub Pages when the browser blocks third-party storage). Email/Password is disabled. Access only for verified Google accounts whose lower-case e-mail is on the allowlist, which Aleks edits in the Firebase console (the secretary, Vlad, Aleks); everything else is denied by the security rules (4.8) |
+| 31 | Firestore layout (v2.0) | `data/main` (everything except images and personal settings, with a revision), `countries/{id}` (with the flag as a data URL), `logos/{exhibitionId}`, `users/{uid}` (personal settings) (4.2) |
 | 32 | Concurrent saves (v2.0) | Every save is a transaction that checks the revision; if another user saved in between, the conflict dialog offers reload or overwrite (4.3). No live listener: other users' changes appear after a reload |
-| 33 | Shared settings (v2.0) | All settings, including year, format and layer filter, stay in the main document and are shared by all users (approved for 2.0). A change by one user can give another a conflict on the next save |
+| 33 | Settings split (v2.0) | Shared, in `data/main` with the revision check: `weekendTint`, `heldMark` (they change the printout). Personal, in `users/{uid}` without a revision check: `lastYear`, `lastFormat`, `layers`, `selectionMode`, `recentColors`, `startup`. View state never causes conflicts. `DataFile.settings` keeps all fields (4.1), so export and import are unchanged |
 | 34 | Firebase SDK (v2.0) | The `firebase` npm package (modular API), bundled by Vite; no CDN at runtime. The web app config is in the build-time env file `.env.production`; it is not a secret, access is guarded by Auth and the rules |
 | 35 | Tests (v2.0) | Firebase Emulator Suite (Auth + Firestore) for unit, e2e and CI, always with a `demo-` project id; tests never touch the real project (7.2) |
-| 36 | Off-site backups (v2.0) | A weekly GitHub Action exports all collections as JSON to a private repo; the service-account key exists only as a GitHub secret (4.9) |
+| 36 | Off-site backups (v2.0) | A weekly scheduled workflow in the private backup repo (not in this public repo: GitHub disables schedules in public repos after 60 days without activity) runs this repo's backup script and commits all collections as JSON; the service-account key exists only as a GitHub secret there (4.9) |
 | 37 | Moving to 2.0 | Real data moves by JSON export from 1.x and import in 2.0. An empty database is seeded once on the first sign-in; after that Firestore is the only source (4.2, 4.7) |
 | 38 | Start-up (v2.0) | Start-up never hangs: every step has error handling and a timeout, with a clear Russian message and a way out (4.10, fixes issue #19) |
 
@@ -186,7 +188,7 @@ Text area of a segment: from the lane's left edge (lane 0: from the end of the n
 
 ## 4. Data model and storage
 
-Since v2.0 all data lives in the app's Firestore database, shared by the signed-in users. It keeps the shape of one `DataFile` (4.1), validated with the same schema and exported and imported as JSON; in Firestore it is split into a main document and image documents (4.2). Every save is a transaction that checks a revision, so users never overwrite each other silently, and the data carries a schema version for future upgrades.
+Since v2.0 all data lives in the app's Firestore database, shared by the signed-in users. It keeps the shape of one `DataFile` (4.1), validated with the same schema and exported and imported as JSON; in Firestore it is split into a main document, image documents and one personal-settings document per user (4.2). Every save is a transaction that checks a revision, so users never overwrite each other silently, and the data carries a schema version for future upgrades.
 
 ### 4.1 Entities
 
@@ -228,7 +230,7 @@ type Event = {
 
 type Holiday = { date: ISODate; label: string };   // label '' = number turns red only
 
-type Settings = {
+type Settings = {               // v2.0: weekendTint, heldMark shared (data/main); the rest personal (users/{uid}), 4.2
   lastYear: number;
   lastFormat: 'year' | 'h1' | 'h2' | 'split';
   // v2 (M6), see 5.10
@@ -261,28 +263,31 @@ Rules: an exhibition or country in use by an event cannot be deleted (the app ex
 ### 4.2 Firestore layout (v2.0)
 
 ```
-data/main                 main document: all data except images, with the revision
+data/main                 main document: all data except images and personal settings, with the revision
 countries/{countryId}     one country with its flag
 logos/{exhibitionId}      one exhibition's logo; no document = no logo
+users/{uid}               personal settings of one account
 allowlist/{email}         who may use the data (4.8); edited only in the Firebase console
 ```
 
 | Document | Fields |
 | --- | --- |
-| `data/main` | `app`, `schemaVersion`, `savedAt`, `appVersion`, `exhibitions` (every `logo` is `null`), `events`, `holidays`, `directions`, `groups`, `settings` as in `DataFile` (4.1); `revision: number` (integer ≥ 1, raised by every save, 4.3); `countryOrder: Id[]` (the order of `DataFile.countries`) |
+| `data/main` | `app`, `schemaVersion`, `savedAt`, `appVersion`, `exhibitions` (every `logo` is `null`), `events`, `holidays`, `directions`, `groups` as in `DataFile` (4.1); `settings: { weekendTint, heldMark }` (the shared settings); `revision: number` (integer ≥ 1, raised by every save, 4.3); `countryOrder: Id[]` (the order of `DataFile.countries`) |
 | `countries/{id}` | `name: string`, `flag: ImageData \| null` (the flag as a data URL, 4.1) |
 | `logos/{exhibitionId}` | `logo: ImageData` |
+| `users/{uid}` | `settings: { lastYear, lastFormat, layers, selectionMode, recentColors, startup }` (the personal settings, 4.1) |
 
-- The app reassembles one `DataFile` from these documents: the countries in `countryOrder`, each logo put into its exhibition. Country documents not listed in `countryOrder` and logos of exhibitions that do not exist are ignored and deleted by the next save. An id in `countryOrder` without a document makes the data invalid (4.4).
+- The app reassembles one `DataFile` from these documents: the countries in `countryOrder`, each logo put into its exhibition, `settings` joined from the shared part and the signed-in user's personal part (defaults of 5.10 when the user has no document yet). Country documents not listed in `countryOrder` and logos of exhibitions that do not exist are ignored and deleted by the next save. An id in `countryOrder` without a document makes the data invalid (4.4).
 - Firestore limits a document to 1 MiB. Images are at most 200 KB each (4.1), so every image document fits. The main document is about 0.5 MB for 10 years of data (7.1); a save that would make it larger than 900 KB is refused with a save error «Слишком много данных для сохранения» (4.3).
-- Empty database on the first sign-in: when `data/main` does not exist, the app writes the seed (Appendix A: the 30 countries with flags, the seed exhibitions and events, holidays for the current year and the next two, default settings) in one transaction that creates `data/main` with revision 1 only if it is still missing. If two users sign in at once, exactly one seed is written. After that Firestore is the only source: the seed is never written again. The seed is loaded with a dynamic import, only when it is written, to keep it out of the main bundle.
+- Empty database on the first sign-in: when `data/main` does not exist, the app writes the seed (Appendix A: the 30 countries with flags, the seed exhibitions and events, holidays for the current year and the next two, the default shared settings) in one transaction that creates `data/main` with revision 1 only if it is still missing. If two users sign in at once, exactly one seed is written. After that Firestore is the only source: the seed is never written again. The seed is loaded with a dynamic import, only when it is written, to keep it out of the main bundle.
 
 ### 4.3 Saving
 
 - Autosave after every change, debounced 800 ms; a status indicator shows "Сохранено" / "Сохранение…" / "Ошибка сохранения".
 - Every save is one Firestore transaction: read `data/main`; if its `revision` differs from the revision this window last loaded or saved, stop (conflict, below); otherwise write `data/main` with `revision + 1` and only the country and logo documents that were added, changed or removed since the last save. A transaction applies all its writes or none.
 - Large saves (an import with many logos) are split into several transactions of at most 400 document writes and 8 MiB each (Firestore allows 500 and 10 MiB). Each part checks and raises the revision; `data/main` is written in the last part. If a part fails, the save stays pending and is retried; image documents written by earlier parts are not used until the main document lists them (4.2).
-- Every save stamps `savedAt` and `appVersion`. Changing the year or format, a setting (5.10), the layer filter (5.11) or the recent colours updates `settings` and is saved too (it is not an undo step; undo and redo keep the current settings). Settings are shared by all users (Decision 33).
+- Every save stamps `savedAt` and `appVersion`. Changing a setting (5.10), the year or format, the layer filter (5.11) or the recent colours updates `settings` and is saved too (it is not an undo step; undo and redo keep the current settings).
+- Personal settings (Decision 33) are written to `users/{uid}` with a plain write, debounced 800 ms, with no revision and never a conflict; only a change of `weekendTint` or `heldMark` is a save of `data/main`. Offline, personal settings work in the window and are written when the connection is back.
 - The status is "Сохранение…" while changes are waiting to be written. The app saves when the tab is hidden and warns before the tab closes with unsaved changes.
 - Conflict: if the revision changed (another user or window saved in between), autosave stops and the conflict dialog asks: «Загрузить заново» (load the current data; this window's unsaved changes are lost) or «Перезаписать» (write this window's data over the other change, raising the revision again). Dialog text: «Данные изменены другим пользователем», «Пока вы работали, кто-то другой сохранил изменения. Автосохранение остановлено.»
 - On save failure (network, permission, size): keep the data in memory, show a persistent error banner, retry on the next change and when the connection is back (4.6), offer "Скачать резервную копию" (JSON download).
@@ -291,7 +296,7 @@ allowlist/{email}         who may use the data (4.8); edited only in the Firebas
 ### 4.4 Loading and validation
 
 - Loading reads `data/main`, then all `countries` and `logos` documents, then the revision of `data/main` again; if it moved in between, it reads again, at most 3 times (then a start-up error, 4.10).
-- The reassembled `DataFile` is validated with the schema (zod) as in 1.x: shapes, ISO dates, end ≥ start, `#RRGGBB` colours, PNG / SVG data URLs, unique ids, and references from events and exhibitions to existing exhibitions and countries. Unknown fields are dropped. The fields `revision` and `countryOrder` belong to the storage, not to `DataFile`.
+- The reassembled `DataFile` is validated with the schema (zod) as in 1.x: shapes, ISO dates, end ≥ start, `#RRGGBB` colours, PNG / SVG data URLs, unique ids, and references from events and exhibitions to existing exhibitions and countries. Unknown fields are dropped. The fields `revision` and `countryOrder` belong to the storage, not to `DataFile`. Missing or invalid personal settings are replaced by the defaults of 5.10 (they never make the data invalid).
 - Invalid data is never overwritten by autosave. The screen «Данные в базе повреждены» shows the technical details (collapsed) and offers «Повторить», «Выйти» and «Загрузить из файла»: importing a JSON file (4.7) replaces the data after confirmation; before that, the raw documents are downloaded as `kalendar-data_invalid_YYYY-MM-DD_HH-mm-ss.json`.
 - Unknown higher `schemaVersion`: open read-only with the message «Данные сохранены более новой версией приложения» if the data still matches the current schema; otherwise treat it as invalid.
 
@@ -312,7 +317,7 @@ The one-tab Web Lock of 1.x is removed: several windows and users may have the d
 
 - Firestore's persistent local cache (IndexedDB) keeps the last loaded data in the browser; Firebase Auth keeps the session.
 - The app is offline when the browser reports no network (`navigator.onLine` is false) or a load or save fails because Firestore cannot be reached (`unavailable`). It is online again when the browser reports a network and a read of `data/main` from the server succeeds.
-- While offline: a banner «Нет связи — изменения не сохраняются»; every data change is disabled as in read-only mode (editing, undo / redo, catalogue, holidays, settings, logo and data import). Year, format and the layer filter still work for this window and are not saved. PDF, print and export work.
+- While offline: a banner «Нет связи — изменения не сохраняются»; every data change is disabled as in read-only mode (editing, undo / redo, catalogue, holidays, settings, logo and data import). Year, format, the layer filter and the other personal settings still work and are written when the connection is back (4.3). PDF, print and export work.
 - Changes made before the connection was lost stay in memory and are saved when it is back (with the revision check, so they may lead to the conflict dialog). Back online without unsaved changes, the data is read again from the server.
 - Start-up offline: with a remembered session and cached data the app opens read-only with the banner; with no cached data the start-up error «Нет связи с сервером» offers «Повторить» (4.10).
 - Signing out (5.13) clears the local cache, so the next person on that PC cannot read the data offline.
@@ -320,26 +325,28 @@ The one-tab Web Lock of 1.x is removed: several windows and users may have the d
 ### 4.7 Export and import
 
 - "Экспорт" downloads the current data as JSON (`kalendar-data_YYYY-MM-DD.json`), images included, in the `DataFile` format of 4.1. It works offline too.
-- "Импорт" loads a JSON file of any schema version (1.x files included), validates and migrates it, shows a summary (counts per entity), and replaces the data after confirmation. Before replacing, the app downloads the current data as `kalendar-data_before-import_YYYY-MM-DD_HH-mm-ss.json`. The import is one undo step (5.6) and is saved like any change.
+- "Импорт" loads a JSON file of any schema version (1.x files included), validates and migrates it, shows a summary (counts per entity), and replaces the data after confirmation. Before replacing, the app downloads the current data as `kalendar-data_before-import_YYYY-MM-DD_HH-mm-ss.json`. The import is one undo step (5.6) and is saved like any change. The personal part of the file's settings goes to the importing user's `users/{uid}`; the shared part to `data/main`.
 - There is no backup list or restore in the app any more. Restoring means importing a downloaded file or one from the backup repo (4.9).
 - Moving from 1.x: export in 1.x, sign in to 2.0, import the file.
 
 ### 4.8 Accounts and security rules (v2.0)
 
-- Firebase Auth with e-mail and password. Aleks creates the accounts in the Firebase console; there is no sign-up and no password reset in the app. The session is kept in the browser until «Выйти» (5.13).
-- Allowlist: one empty document `allowlist/{email}` per allowed account (e-mail in lower case as the id), created in the Firebase console. The addresses are not in the public repo.
-- Rules (`firestore.rules` in the repo):
-  - A **member** is a signed-in user whose lower-cased token e-mail has an allowlist document.
-  - `data/main`: members read; create only with `revision == 1`; update only with `revision` = stored revision + 1 and `app == 'kalendar-vystavok'`; delete denied.
-  - `countries/{id}`, `logos/{id}`: members read; create, update and delete only in a transaction that raises the revision of `data/main` by one (`getAfter`); an image data URL is at most 300 000 characters.
-  - `allowlist/*` and every other path: no client access. The temporary connectivity-check rule is removed.
+- Google sign-in only: Firebase Auth with `signInWithPopup(GoogleAuthProvider)`; redirect sign-in is not used (it breaks on GitHub Pages when the browser blocks third-party storage). Email/Password is disabled in the project. The session is kept in the browser until «Выйти» (5.13).
+- Allowlist: one empty document `allowlist/{email}` per allowed account (the e-mail in lower case as the id), created by Aleks in the Firebase console. The addresses are not in the public repo.
+- Rules (`firestore.rules` in the repo) check access only; data consistency (revision, split saves, 4.3) is the app's job.
+  - A **member** is a signed-in user with `token.firebase.sign_in_provider == 'google.com'`, `token.email_verified == true` and a document `allowlist/{token.email.lower()}`.
+  - `data/main`, `countries/{id}`, `logos/{id}`: read and write for members.
+  - `users/{uid}`: read and write only for the member whose `uid` it is.
+  - `allowlist/*` and every other path: no client access, ever. The temporary connectivity-check rule is removed.
 - The rules are unit-tested on the emulator (7.2) and deployed by Aleks with `npm run deploy:rules`.
 - The web config (Decision 34) lives in `.env.production`. The GitHub Pages host is an authorized domain of Firebase Auth.
 
 ### 4.9 Off-site backups (v2.0)
 
-- `.github/workflows/backup.yml` runs weekly (Monday 03:00 UTC) and by hand. A Node script with the Firebase Admin SDK reads `data`, `countries` and `logos` (never `allowlist`) and commits to a private repo: one JSON file per collection and the reassembled `kalendar-data_YYYY-MM-DD.json`, importable in the app (4.7). Git history keeps every week.
-- Secrets, only in GitHub Actions: `FIREBASE_SERVICE_ACCOUNT` (key of a service account with read-only Firestore access, role Cloud Datastore Viewer) and `BACKUP_REPO_TOKEN` (fine-grained token, contents write on the backup repo only). Neither appears in the repo or the logs.
+- The scheduled workflow lives in Aleks's private backup repo, not in this public repo: GitHub disables schedules in public repos after 60 days without activity. It runs weekly (Monday 03:00 UTC) and by hand.
+- It checks out this repo at the newest `v*` tag, installs it and runs `scripts/backupFirestore.ts` (Firebase Admin SDK). The script reads `data`, `countries`, `logos` and `users` (never `allowlist`) and writes one JSON file per collection plus the reassembled `kalendar-data_YYYY-MM-DD.json`, importable in the app (4.7). The workflow commits them to the backup repo with its own `GITHUB_TOKEN`; git history keeps every week.
+- The only secret is `FIREBASE_SERVICE_ACCOUNT` in the backup repo (key of a service account with read-only Firestore access, role Cloud Datastore Viewer). It never appears in this repo or the logs.
+- This repo holds the script (tested on the emulator, 7.2) and the workflow as a template, `docs/backup-workflow.yml`, with set-up steps in the README.
 - A failed run fails the workflow, so GitHub notifies Aleks.
 
 ### 4.10 Start-up (v2.0)
@@ -347,7 +354,7 @@ The one-tab Web Lock of 1.x is removed: several windows and users may have the d
 Steps: load the app → restore the session (no session: login screen, 5.13) → load the data (4.4), or seed an empty database (4.2) → main screen.
 
 - Every step has error handling and a timeout of 15 s. «Загрузка…» never stays longer than that; on any error or timeout the start-up error screen shows «Не удалось загрузить данные», a short Russian reason (no network, no access, timeout, invalid data), «Повторить», «Выйти» (sign out, back to the login screen) and «Подробнее» (technical details, collapsed).
-- Signed in but not on the allowlist (Firestore says `permission-denied`): «Нет доступа к данным. Обратитесь к администратору.» with «Выйти».
+- Signed in but not allowed (Firestore says `permission-denied`): the «Нет доступа» screen with the signed-in e-mail and «Выйти» (5.13).
 - A script chunk that fails to load (e.g. an old cached app after a deploy) shows the error screen; «Повторить» reloads the page.
 - Each case is covered by an e2e test with fault injection (7.2).
 
@@ -359,7 +366,7 @@ The main screen is the calendar itself: the secretary selects days with the mous
 
 | Screen | Purpose |
 | --- | --- |
-| Login (v2.0) | Shown when nobody is signed in: e-mail, password, «Войти» (5.13). Replaces the 1.x start screen |
+| Login (v2.0) | Shown when nobody is signed in: «Войти через Google» (5.13). Replaces the 1.x start screen |
 | Start-up error (v2.0) | A start-up step failed or timed out: reason, «Повторить», «Выйти», «Подробнее» (4.10) |
 | Invalid data | The data in Firestore fails validation (4.4) |
 | Main | Toolbar, calendar preview, warnings panel, event list |
@@ -422,7 +429,7 @@ Buttons: "Сохранить" (Enter), "Отмена" (Esc); in edit mode also "
 **Colour picker** (event dialog, exhibition form, custom weekend tint), in the style of the Word colour menu:
 
 - Grid of 40 swatches: 10 columns (hues) × 4 rows (tints, lightest at the top), exact hexes in Appendix C. Every cell has a Russian name as tooltip and accessible label (e.g. «Сиреневый, оттенок 2»). The grid is one radio group: arrow keys move between cells, Enter or Space picks.
-- «Последние цвета»: a row of up to 8 colours last saved with an event, an exhibition or as the custom weekend tint, newest first, no duplicates, stored in `settings.recentColors`. Hidden while empty.
+- «Последние цвета»: a row of up to 8 colours last saved with an event, an exhibition or as the custom weekend tint, newest first, no duplicates, stored in `settings.recentColors` (personal, Decision 33). Hidden while empty.
 - «Другой цвет…» opens two sliders below the grid with a live swatch: hue 0–359° and lightness CIE L* 63–95 (step 1), at a fixed chroma C* 30 reduced as far as needed to stay inside sRGB. Every colour it gives is light enough for the black event text. The result is stored as `#RRGGBB`. There is no free hex input.
 - The current colour is shown selected if it is in the grid or the recent row; otherwise it opens the sliders at its nearest hue and lightness (lightness clamped to 63–95; picking a slider value replaces it). A stored colour darker than L* 45 (from v1.1 or an import) still shows the contrast warning of Appendix C.
 
@@ -463,7 +470,7 @@ Warnings never block printing. With a layer filter (5.11), the event warnings ar
 
 ### 5.10 Settings (M6)
 
-A modal dialog «Настройки» opened from the toolbar. Every change applies at once (preview included) and is saved with the data (4.3); it is not an undo step. Settings are shared by all users (Decision 33). Import brings the settings of the loaded file. The dialog closes with «Закрыть» or Esc.
+A modal dialog «Настройки» opened from the toolbar. Every change applies at once (preview included) and is saved with the data (4.3); it is not an undo step. `weekendTint` and `heldMark` are shared by all users; the other settings are personal (Decision 33). Import brings the settings of the loaded file. The dialog closes with «Закрыть» or Esc.
 
 | Setting | Label | Options (default first) |
 | --- | --- | --- |
@@ -482,7 +489,7 @@ A panel «Слои» opened from the toolbar (a popover, closed by Esc or a clic
 - Three sections of checkboxes: **Направления** (all directions in order, then «Без направления»), **Группы** (all groups by name), **Города** (the distinct cities of all events in the data, trimmed, compared case-insensitively, shown with the spelling of the earliest event, sorted alphabetically; events with an empty city never match a city filter). A section with no entries is shown with a short hint instead.
 - Matching: an event matches a section when nothing is checked in it, or when it matches any checked entry (OR): its exhibition's direction (or no direction for «Без направления»), any of its exhibition's groups, its city. An event is shown when it matches every section (AND).
 - «Показать все» unchecks everything.
-- The filter is stored in `settings.layers` and restored on the next start. Entries that no longer exist (deleted direction or group, city no longer used) are dropped from it silently.
+- The filter is stored in `settings.layers` (personal, Decision 33) and restored on the next start. Entries that no longer exist (deleted direction or group, city no longer used) are dropped from it silently.
 - The filter applies to the preview, the PDF (with the subtitle of 3.2), the event list (5.2) and the event warnings (5.7). Lanes are computed for the matching events only. The PDF file name does not change.
 - Holidays, weekends and the background year are never filtered.
 
@@ -508,11 +515,10 @@ A panel «Слои» opened from the toolbar (a popover, closed by Esc or a clic
 
 ### 5.13 Login and account (v2.0)
 
-- Login screen: heading «Вход», fields «Эл. почта» and «Пароль», button «Войти» (Enter submits). While signing in the button shows «Вход…» and is disabled.
-- Errors under the form: wrong e-mail or password «Неверная эл. почта или пароль»; too many attempts «Слишком много попыток. Попробуйте позже.»; no network «Нет связи с сервером»; anything else «Не удалось войти» with the technical details collapsed.
-- Signed in but not on the allowlist: «Нет доступа к данным. Обратитесь к администратору.» with «Выйти» (4.10).
+- Login screen: heading «Вход» and one button «Войти через Google», which opens the Google popup. While signing in the button shows «Вход…» and is disabled.
+- Errors under the button: popup closed «Окно входа закрыто»; popup blocked «Браузер заблокировал окно входа — разрешите всплывающие окна»; no network «Нет связи с сервером»; anything else «Не удалось войти» with the technical details collapsed.
+- Signed in but not allowed (not on the allowlist, or the e-mail not verified): the screen «Нет доступа» shows the signed-in e-mail («Вы вошли как …») and «Выйти» (4.10).
 - «Выйти» in the Data dialog saves pending changes first. If they cannot be saved (offline, error), it asks «Несохранённые изменения будут потеряны. Выйти?». Signing out clears the local cache (4.6) and shows the login screen.
-
 
 ## 6. Architecture and tech stack
 
@@ -597,9 +603,10 @@ kalendar-vystavok/
       settings/ (M6), layers/ (M7), login/ (v2.0)
     i18n/ru.ts              all UI strings
   scripts/
-    backupFirestore.ts      weekly backup (4.9)
+    backupFirestore.ts      backup script, run by the private repo's workflow (4.9)
   .github/workflows/
-    ci.yml, backup.yml
+    ci.yml
+  docs/backup-workflow.yml  template for the private backup repo (4.9)
   tests/
     unit/                   mirrors src/domain, src/layout, src/storage
     firebase/               emulator tests: rules, Firestore adapter, backup script
@@ -649,12 +656,13 @@ interface Storage {
                                                 // revision-checked transaction(s) (4.3); throws
                                                 // ExternalChangeError unless force
   seedIfEmpty(build: () => Promise<DataFile>): Promise<'seeded' | 'exists'>;  // 4.2
+  savePersonal(settings: PersonalSettings): Promise<void>;  // users/{uid}, no revision (4.3)
   info(): { lastSavedAt: number | null; revision: number | null };
 }
 
 interface Session {                             // Firebase Auth (4.8, 5.13)
   restore(): Promise<{ email: string } | null>; // remembered session, or null
-  signIn(email: string, password: string): Promise<void>;   // throws SignInError
+  signIn(): Promise<void>;                      // Google popup; throws SignInError
   signOut(): Promise<void>;                     // also clears the local cache (4.6)
   onConnectivity(listener: (online: boolean) => void): () => void;
 }
@@ -709,11 +717,11 @@ The app must never lose data, must print exactly what the preview shows, and mus
 
 **Emulator tests (v2.0)**, Firebase Emulator Suite (Auth + Firestore), project id `demo-kalendar`, run by `npm run test:firebase` in `check` and CI; a guard fails any test whose project id does not start with `demo-`:
 
-- Rules: non-members and signed-out users denied on every path; members read and save; `data/main` create only with revision 1, update only with revision + 1, no delete; image writes without a revision bump denied; data URL size cap; `allowlist` and unknown paths denied.
-- Adapter: load / save round trip with flags and logos; conflict when another client saved; force overwrite; split saves; seed written exactly once when two clients race; invalid main document → `DataFileError`; offline → `StorageError('offline')`.
-- Backup script: exports every collection except `allowlist` and writes a `DataFile` that the app's schema accepts.
+- Rules: signed-out users denied on every path; non-Google sign-in, unverified e-mail and e-mails not on the allowlist denied; allowlist matched in lower case; members read and write `data`, `countries`, `logos`; `users/{uid}` only for its owner; `allowlist` and unknown paths denied for everyone.
+- Adapter: load / save round trip with flags and logos; personal settings per user, written without a revision and never conflicting; conflict when another client saved; force overwrite; split saves; seed written exactly once when two clients race; invalid main document → `DataFileError`; offline → `StorageError('offline')`.
+- Backup script: exports `data`, `countries`, `logos` and `users`, never `allowlist`, and writes a `DataFile` that the app's schema accepts.
 
-**End-to-end tests (Playwright)** against the production build, with `memoryStorage` injected through a test flag (`window.__KALENDAR_TEST__ = { storage: 'memory' }`, set by an init script; not reachable from a URL). Since v2.0, storage, login, offline and start-up flows run against the emulators with a build in `emulator` mode (4.10 faults injected through the same test flag):
+**End-to-end tests (Playwright)** against the production build, with `memoryStorage` injected through a test flag (`window.__KALENDAR_TEST__ = { storage: 'memory' }`, set by an init script; not reachable from a URL). Since v2.0, storage, login, offline and start-up flows run against the emulators with a build in `emulator` mode (4.10 faults injected through the same test flag). One test drives the Auth emulator's Google popup; the others sign in through a test-flag hook with an emulator Google credential:
 
 - Create an event by dragging 3 days; it appears in the preview and the list.
 - Drag across a month boundary.
@@ -723,7 +731,7 @@ The app must never lose data, must print exactly what the preview shows, and mus
 - Add an exhibition with a logo and a country with a flag (file upload).
 - Each format renders; "Скачать PDF" downloads a file whose page size matches 3.1 and whose text includes the event names (checked with a PDF parser, not pixels).
 - v2.0 storage: sign in, autosave, reload keeps the data; first sign-in on an empty database seeds once; a second user sees the first user's saved changes after a reload; conflict → reload / overwrite; invalid data → «Загрузить из файла»; export, and import with the automatic download first; a 1.x export imports and prints as before.
-- v2.0 login: wrong password; non-allowlisted account sees «Нет доступа к данным»; sign out clears the cache and shows the login screen.
+- v2.0 login: Google popup sign-in; closed popup; a non-allowlisted account sees «Нет доступа» with its e-mail and «Выйти»; two users keep their own year, format and filter without conflicts; sign out clears the cache and shows the login screen.
 - v2.0 offline: after loading, network off → banner, editing disabled, PDF works; network back → pending changes saved; start-up offline → cached data read-only; start-up offline with no cache → error with «Повторить».
 - v2.0 start-up: each step failing or timing out ends on the error screen with a way out, never on «Загрузка…».
 - PWA: after the first load, reload with network off still opens the app (M5).
@@ -737,7 +745,7 @@ The app must never lose data, must print exactly what the preview shows, and mus
 
 ## 8. Milestones
 
-The agent builds the app in milestones, in order (M0–M5 up to 1.0, M6–M8 for the v1.2 additions, M9–M12 for 2.0); each ends with a green CI run, a deployed build and a short demo note in `CHANGELOG.md`. The agent stops after each milestone for review. M9–M11 are merged into the branch `release/2.0` (CI, no deploy) so the live 1.x app keeps working; M12 merges it into `main`, which deploys 2.0.
+The agent builds the app in milestones, in order (M0–M5 up to 1.0, M6–M8 for the v1.2 additions, M9–M12 for 2.0); each ends with a green CI run, a deployed build and a short demo note in `CHANGELOG.md`. The agent stops after each milestone for review. `release/2.0` is the integration branch (CI, no deploy): each of M9–M12 is a pull request into it, while `main` stays on 1.x for hotfixes. The M12 cutover merges `release/2.0` into `main`, which deploys 2.0.
 
 ### M0 — Project skeleton
 
@@ -810,10 +818,11 @@ The agent builds the app in milestones, in order (M0–M5 up to 1.0, M6–M8 for
 - [ ] CI runs the emulator tests (Java 21).
 - [ ] `public/firebase-check.html` and its service-worker and precache exceptions removed.
 - [ ] Accepted when: `npm run check` and CI are green; no test reads `.env.production`; the rules deny everything outside 4.8.
+- [ ] Aleks: Google provider on, Email/Password off, allowlist documents created, rules deployed.
 
 ### M10 — Firestore storage adapter
 
-- [ ] Storage and Session interfaces of 6.3; `firestoreStorage.ts` and pure `firestoreMapping.ts` (4.2–4.4); `memoryStorage` on the new contract.
+- [ ] Storage and Session interfaces of 6.3; `firestoreStorage.ts` and pure `firestoreMapping.ts` (4.2–4.4) incl. the settings split (`users/{uid}`); `memoryStorage` on the new contract.
 - [ ] Revision-checked save transactions with image diff and split saves; the existing conflict dialog with the new texts (4.3); seed once on an empty database (4.2).
 - [ ] File System Access adapter, folder storage, backup policy, backups list, Web Lock and their strings removed.
 - [ ] Import with the automatic download first (4.7).
@@ -821,7 +830,7 @@ The agent builds the app in milestones, in order (M0–M5 up to 1.0, M6–M8 for
 
 ### M11 — Login, start-up and offline
 
-- [ ] Login screen and «Выйти» (5.13); access denied message.
+- [ ] Login screen with the Google popup and «Выйти» (5.13); «Нет доступа» with the signed-in e-mail.
 - [ ] Start-up steps with timeouts and the error screen (4.10); invalid data screen (4.4). Closes issue #19.
 - [ ] Offline read-only mode with the banner, cache and resave on reconnect (4.6); sign-out clears the cache.
 - [ ] E2E build in `emulator` mode; CI runs the e2e flows of 7.2 for v2.0 against the emulators.
@@ -829,8 +838,8 @@ The agent builds the app in milestones, in order (M0–M5 up to 1.0, M6–M8 for
 
 ### M12 — Data screen, backups, release 2.0.0
 
-- [ ] Data dialog per 5.1; `docs/USER_GUIDE.ru.md` (sign-in, offline, export / import, moving from 1.x); README (Firebase setup, allowlist, rules deploy, emulators, backup secrets).
-- [ ] Weekly backup workflow and script (4.9), tested on the emulator and run once by hand.
+- [ ] Data dialog per 5.1; `docs/USER_GUIDE.ru.md` (sign-in, offline, export / import, moving from 1.x); README (Firebase setup, allowlist, rules deploy, emulators, backup repo set-up).
+- [ ] Backup script and `docs/backup-workflow.yml` (4.9); script tested on the emulator; the workflow installed in the private repo and run once by hand.
 - [ ] Cutover: the secretary exports from 1.x; Aleks deploys the rules, fills the allowlist, adds the Pages host to the authorized domains; `release/2.0` merged into `main`; first sign-in seeds; the 1.x export is imported.
 - [ ] Version 2.0.0 tagged and deployed; the secretary and Vlad sign in on their PCs; A3 and A4 pages printed as before.
 
@@ -953,8 +962,6 @@ Event text is always `#151515`; a stored colour darker than CIE lightness L* 45 
 - "Dates not confirmed" mark (the rotated "2026" in the reference).
 - Marking working Saturdays and moved days off.
 - Live updates of other users' changes (Firestore listener).
-- Per-user view settings (year, format, layer filter) instead of shared ones.
-- Password reset from the login screen.
 - Hiding held events from the printout as an option.
 - Copying a whole year of events at once.
 - CMYK / print-shop PDF.
