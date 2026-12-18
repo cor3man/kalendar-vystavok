@@ -15,7 +15,7 @@
 ## Architecture rules
 - src/domain and src/layout are pure TypeScript: no DOM, no React, no browser APIs, no Date.now(). Inject the export date and the TextMeasurer.
 - Renderers (svg, pdf) only draw a LayoutResult; they never compute layout.
-- UI code reaches data only through the store; the store reaches disk only through the Storage interface.
+- UI code reaches data only through the store; the store reaches stored data (Firestore) only through the Storage interface.
 - All UI strings live in src/i18n/ru.ts. No Russian text elsewhere in code; code and comments in English.
 - Dates are ISO strings (YYYY-MM-DD) in data and domain code; never use local-time Date getters for calendar logic.
 

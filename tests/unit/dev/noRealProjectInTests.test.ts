@@ -1,0 +1,41 @@
+// Tests must never touch the real Firebase project (SPEC Decision 35, 7.2): no test, test config
+// or test script names its project id or reads the production env file.
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const REAL_PROJECT_ID = 'vlads-calendar';
+/** This file itself names the id it looks for. */
+const SELF = join('tests', 'unit', 'dev', 'noRealProjectInTests.test.ts');
+const CONFIG_FILES = ['vitest.config.ts', 'playwright.config.ts'];
+
+function filesUnder(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? filesUnder(path) : [path];
+  });
+}
+
+describe('no test reaches the real Firebase project', () => {
+  it('no test file or test config names it or reads .env.production', () => {
+    const offenders = [...filesUnder('tests'), ...CONFIG_FILES]
+      .filter((path) => /\.(ts|js|json)$/.test(path) && path !== SELF)
+      .filter((path) => {
+        const text = readFileSync(path, 'utf8');
+        return text.includes(REAL_PROJECT_ID) || text.includes('.env.production');
+      });
+    expect(offenders).toEqual([]);
+  });
+
+  it('every test script uses the demo project', () => {
+    const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    for (const [name, script] of Object.entries(pkg.scripts)) {
+      if (script.includes('firebase ') && name !== 'deploy:rules') {
+        expect(script, name).toContain('--project demo-kalendar');
+      }
+      if (name !== 'deploy:rules') expect(script, name).not.toContain(REAL_PROJECT_ID);
+    }
+  });
+});

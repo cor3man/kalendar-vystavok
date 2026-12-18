@@ -50,9 +50,6 @@ export default defineConfig({
         // Everything the app can load, including the lazy seed and jsPDF chunks and the fonts,
         // so creating a folder and exporting a PDF work offline too.
         globPatterns: ['**/*.{js,css,html,ttf,png,svg,ico,webmanifest}'],
-        // Temporary: the throwaway Firebase connectivity check page is not part of the app and
-        // must always come from the network. Removed together with public/firebase-check.html.
-        globIgnores: ['**/node_modules/**/*', 'firebase-check.html'],
       },
     }),
   ],
