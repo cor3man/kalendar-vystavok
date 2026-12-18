@@ -30,6 +30,20 @@ jobs:
       - run: npm run format:check
       - run: npm run typecheck
       - run: npm test
+
+      # Firebase Emulator Suite (SPEC 7.2) needs Java 21+; the emulator jars are cached.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/firebase/emulators
+          key: firebase-emulators-${{ hashFiles('package-lock.json') }}
+
+      - name: Emulator tests (security rules)
+        run: npm run test:firebase
       - run: npm run build
 
       - name: Install Playwright Chromium
