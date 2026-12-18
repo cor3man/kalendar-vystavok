@@ -78,6 +78,17 @@ test('works offline after the first visit: start, create a folder, export a PDF'
   expect(errors).toEqual([]);
 });
 
+// Temporary: the throwaway Firebase connectivity check page is not part of the app; the service
+// worker must neither precache it nor answer it with the app shell. Removed with the page.
+test('leaves the Firebase check page to the network', async ({ page }) => {
+  await page.goto('./');
+  await waitForServiceWorker(page);
+  await page.goto('./firebase-check.html');
+  await expect(page.getByTestId('firebase-check')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).not.toHaveText(ru.appName);
+  expect(await readFile(SW_FILE, 'utf8')).not.toContain('firebase-check.html');
+});
+
 const SW_FILE = 'dist/sw.js';
 const INDEX_ENTRY = '","url":"index.html"';
 let originalSw: string | null = null;
