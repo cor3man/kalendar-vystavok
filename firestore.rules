@@ -1,0 +1,37 @@
+rules_version = '2';
+
+// Security rules (SPEC 4.8). They check access only; data consistency (revision, split saves)
+// is the app's job (SPEC 4.3). Deployed by hand: `npm run deploy:rules`.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // A member signed in with Google, has a verified e-mail and is on the allowlist. The
+    // allowlist is keyed by the lower-case e-mail and edited only in the Firebase console.
+    function isMember() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && exists(/databases/$(database)/documents/allowlist/$(request.auth.token.email.lower()));
+    }
+
+    match /data/main {
+      allow read, write: if isMember();
+    }
+
+    match /countries/{countryId} {
+      allow read, write: if isMember();
+    }
+
+    match /logos/{exhibitionId} {
+      allow read, write: if isMember();
+    }
+
+    // Personal settings: only their owner.
+    match /users/{uid} {
+      allow read, write: if isMember() && request.auth.uid == uid;
+    }
+
+    // Everything else, including /allowlist, is denied to every client.
+  }
+}

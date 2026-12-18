@@ -5,6 +5,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Added — M9 Firebase foundation (release/2.0, not deployed)
+
+- Runtime dependency `firebase` (Auth and Firestore SDK, SPEC Decision 34); not used by the app
+  yet. Dev dependencies `firebase-tools` (emulators, rules deploy) and
+  `@firebase/rules-unit-testing`.
+- `.env.production` (web config) and `.env.emulator` (`demo-kalendar`); `src/firebase/config.ts`
+  reads them and refuses emulator mode with a non-demo project id.
+- `firestore.rules` (SPEC 4.8): Google sign-in, verified e-mail and an allowlist entry are
+  required; `users/{uid}` for its owner only; the allowlist and every other path are closed.
+  Replaces the temporary connectivity rule once deployed.
+- `npm run test:firebase` (emulator tests, part of `npm run check` and CI), `npm run emulators`,
+  `npm run deploy:rules`. Rules tests for every access case; a guard test that no test reaches
+  the real project.
+
+### Removed
+
+- The throwaway connectivity check `public/firebase-check.html` with its service-worker and
+  e2e exceptions.
+
 ### Changed
 
 - SPEC v2.0 (docs only): Firebase storage replaces the local data folder — Firestore layout

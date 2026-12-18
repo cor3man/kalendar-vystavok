@@ -8,7 +8,8 @@ Live build: <https://cor3man.github.io/kalendar-vystavok/>
 
 ## Development setup
 
-Requirements: Node.js 26 LTS (see `.nvmrc`) and npm.
+Requirements: Node.js 26 LTS (see `.nvmrc`), npm, and Java 25 or newer for the Firebase
+Emulator Suite (`npm run test:firebase`, part of `npm run check`).
 
 ```sh
 npm ci
@@ -18,22 +19,47 @@ npm run dev                       # http://localhost:5173/kalendar-vystavok/
 
 ## Scripts
 
-| Script                 | What it does                                       |
-| ---------------------- | -------------------------------------------------- |
-| `npm run dev`          | Vite dev server                                    |
-| `npm run build`        | Typecheck and production build into `dist/`        |
-| `npm run preview`      | Serve `dist/` on port 4173                         |
-| `npm test`             | Unit tests (Vitest), `tests/unit/`                 |
-| `npm run test:e2e`     | E2E tests (Playwright, Chromium) against the build |
-| `npm run lint`         | ESLint                                             |
-| `npm run typecheck`    | TypeScript, no emit                                |
-| `npm run format`       | Prettier, write                                    |
-| `npm run format:check` | Prettier, check only (used in CI)                  |
-| `npm run check`        | lint, format check, typecheck, unit tests          |
-| `npm run icons`        | Regenerate the app icons from `public/icon.svg`    |
+| Script                  | What it does                                          |
+| ----------------------- | ----------------------------------------------------- |
+| `npm run dev`           | Vite dev server                                       |
+| `npm run build`         | Typecheck and production build into `dist/`           |
+| `npm run preview`       | Serve `dist/` on port 4173                            |
+| `npm test`              | Unit tests (Vitest), `tests/unit/`                    |
+| `npm run test:firebase` | Emulator tests (`tests/firebase/`, demo project)      |
+| `npm run test:e2e`      | E2E tests (Playwright, Chromium) against the build    |
+| `npm run lint`          | ESLint                                                |
+| `npm run typecheck`     | TypeScript, no emit                                   |
+| `npm run format`        | Prettier, write                                       |
+| `npm run format:check`  | Prettier, check only (used in CI)                     |
+| `npm run check`         | lint, format check, typecheck, unit, emulator tests   |
+| `npm run emulators`     | Start the Auth and Firestore emulators (demo project) |
+| `npm run deploy:rules`  | Deploy `firestore.rules` to the real project (Aleks)  |
+| `npm run icons`         | Regenerate the app icons from `public/icon.svg`       |
 
 Before every commit: `npm run check` must pass (it stops at the first failing step). Do not pipe
 it through `tail` or similar without `set -o pipefail`, or a failure is hidden.
+
+## Firebase (v2.0)
+
+Since v2.0 the data lives in Cloud Firestore and users sign in with Google (SPEC 4.2, 4.8).
+
+- **Config.** `.env.production` holds the web app config of the real project (read by
+  `vite build`; not a secret). `.env.emulator` points a `--mode emulator` build at the local
+  emulators with the project id `demo-kalendar`; `src/firebase/config.ts` refuses emulator mode
+  with any project id that does not start with `demo-`.
+- **Tests never touch the real project.** Emulator tests run inside
+  `firebase emulators:exec --project demo-kalendar` and refuse to start without
+  `FIRESTORE_EMULATOR_HOST`; `tests/unit/dev/noRealProjectInTests.test.ts` fails if a test,
+  a test config or a test script names the real project id or `.env.production`.
+- **Security rules.** `firestore.rules`: only members (Google sign-in, verified e-mail, an
+  `allowlist/{lower-case e-mail}` document) may read and write `data/main`, `countries`, `logos`
+  and their own `users/{uid}`; everything else, the allowlist included, is denied. Tests:
+  `tests/firebase/rules.test.ts`.
+- **Deploying the rules** (by hand, never from CI): `npx firebase login`, then
+  `npm run deploy:rules`.
+- **Console set-up (once):** Authentication → Sign-in method: Google on, Email/Password off;
+  Authentication → Settings → Authorized domains: add `cor3man.github.io`; Firestore →
+  create `allowlist/<e-mail in lower case>` documents (no fields) for each user.
 
 ### Testing the data folder
 
@@ -83,8 +109,10 @@ UI strings live only in `src/i18n/ru.ts`.
 ## CI and deployment
 
 `.github/workflows/ci.yml` runs on every push and pull request:
-install → lint → format check → typecheck → unit tests → build → e2e against the build.
-On `main`, after CI passes, `dist/` is deployed to GitHub Pages.
+install → lint → format check → typecheck → unit tests → emulator tests (Java 25) → build →
+e2e against the build.
+On `main`, after CI passes, `dist/` is deployed to GitHub Pages. `release/2.0` is the 2.0
+integration branch: CI runs there but never deploys; milestone PRs target it.
 Vite `base` is `/kalendar-vystavok/`.
 
 One-time repository setup:

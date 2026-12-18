@@ -10,4 +10,7 @@ blob-report/
 .DS_Store
 .env
 .env.*
+# Firebase web config (not a secret, SPEC Decision 34) and the emulator config for tests.
+!.env.production
+!.env.emulator
 .claude/settings.local.json

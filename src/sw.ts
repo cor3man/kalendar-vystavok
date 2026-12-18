@@ -23,13 +23,7 @@ declare const self: ServiceWorkerGlobalScope;
 // Injected at build time by vite-plugin-pwa (injectManifest).
 precacheAndRoute(self.__WB_MANIFEST);
 cleanupOutdatedCaches();
-registerRoute(
-  new NavigationRoute(createHandlerBoundToURL('index.html'), {
-    // Temporary: the throwaway Firebase connectivity check page (public/firebase-check.html) is
-    // not part of the app; let it load from the network. Removed together with that page.
-    denylist: [/\/firebase-check\.html$/],
-  }),
-);
+registerRoute(new NavigationRoute(createHandlerBoundToURL('index.html')));
 
 // Sent by registerSW's update function when the user presses the update button.
 self.addEventListener('message', (event) => {
