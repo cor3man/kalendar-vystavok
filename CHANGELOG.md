@@ -5,7 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
-### Added — M9 Firebase foundation (release/2.0, not deployed)
+### Added — M9 Firebase foundation (on main since 2026-12-18, PR #25; not used by the app yet)
 
 - Runtime dependency `firebase` (Auth and Firestore SDK, SPEC Decision 34); not used by the app
   yet. Dev dependencies `firebase-tools` (emulators, rules deploy) and

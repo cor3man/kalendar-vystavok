@@ -115,6 +115,12 @@ On `main`, after CI passes, `dist/` is deployed to GitHub Pages. `release/2.0` i
 integration branch: CI runs there but never deploys; milestone PRs target it.
 Vite `base` is `/kalendar-vystavok/`.
 
+**`release/2.0` merges into `main` only at the 2.0.0 release** (M12 done, version 2.0.0).
+Every push to `main` goes live, and M10 replaces the folder storage. CI enforces this: a pull
+request from `release/X.Y` into `main` fails unless `package.json` has version `X.Y.*`.
+(PR #25 merged M9 into `main` early, on 2026-12-18. That was harmless, because M9 adds no app
+code: the 1.4.0 app and its e2e suite are unchanged.)
+
 One-time repository setup:
 
 1. The repository must be public (free GitHub Pages).
