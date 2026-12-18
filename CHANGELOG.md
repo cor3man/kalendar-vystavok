@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Changed
+
+- SPEC v2.0 (docs only): Firebase storage replaces the local data folder — Firestore layout
+  (4.2), revision-checked saves (4.3), offline read-only mode (4.6), accounts and security rules
+  (4.8), weekly off-site backups (4.9), start-up with timeouts (4.10, issue #19), login screen
+  (5.13), emulator tests (7.2) and milestones M9–M12.
+
 ## [1.4.0] — 2026-11-28 — M8 Logo import
 
 ### Added
