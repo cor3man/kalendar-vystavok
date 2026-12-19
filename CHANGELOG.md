@@ -28,7 +28,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
   logos, diff and orphan deletion, split saves, size guard, conflict and overwrite, seed race,
   per-user settings, invalid and missing data, denied, offline load.
 
-### Added — M9 Firebase foundation (release/2.0, not deployed)
+### Added — M9 Firebase foundation (on main since 2026-12-18, PR #25; not used by the app yet)
 
 - Runtime dependency `firebase` (Auth and Firestore SDK, SPEC Decision 34); not used by the app
   yet. Dev dependencies `firebase-tools` (emulators, rules deploy) and
@@ -49,6 +49,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ### Changed
 
+- E2E tests build and serve the current code on their own port, 4370, and never reuse a running
+  server. A busy port stops the run at once with a clear message. Before this, a stale preview
+  server on 4173 could make the tests run against an old `dist/`.
 - SPEC v2.0 (docs only): Firebase storage replaces the local data folder — Firestore layout
   (4.2), revision-checked saves (4.3), offline read-only mode (4.6), accounts and security rules
   (4.8), weekly off-site backups (4.9), start-up with timeouts (4.10, issue #19), login screen
