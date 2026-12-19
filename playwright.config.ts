@@ -1,6 +1,11 @@
 import { defineConfig, devices } from '@playwright/test';
+import { assertPortFree, E2E_PORT } from './scripts/e2ePort.ts';
 
-const port = 4173;
+const port = E2E_PORT;
+
+// Fail fast on a busy port instead of testing whatever server holds it. Only the runner process
+// checks: workers load this config again while the run's own server is up.
+if (process.env.TEST_WORKER_INDEX === undefined) assertPortFree(port);
 
 // SPEC 7.2: e2e tests run against the production build.
 export default defineConfig({
@@ -29,9 +34,10 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npm run build && npm run preview',
+    // Every run builds and serves the current code itself; never reuse a running server.
+    command: `npm run build && npx vite preview --port ${String(port)} --strictPort`,
     url: `http://localhost:${String(port)}/kalendar-vystavok/`,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     timeout: 120_000,
   },
 });

@@ -32,3 +32,7 @@
 ## Git
 - Conventional commits (feat:, fix:, test:, docs:, chore:).
 - Update CHANGELOG.md in each milestone.
+- Every push to `main` deploys to the live app the secretary uses. `release/2.0` merges into
+  `main` only at the 2.0.0 release (M12 done, package.json version 2.0.0). Milestone PRs
+  (M10–M12) target `release/2.0`, never `main`. Never open or merge `release/2.0 → main` before
+  that; CI fails such a PR while the version is still 1.x.
