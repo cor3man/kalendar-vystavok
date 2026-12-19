@@ -26,6 +26,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ### Changed
 
+- E2E tests build and serve the current code on their own port, 4370, and never reuse a running
+  server. A busy port stops the run at once with a clear message. Before this, a stale preview
+  server on 4173 could make the tests run against an old `dist/`.
 - SPEC v2.0 (docs only): Firebase storage replaces the local data folder — Firestore layout
   (4.2), revision-checked saves (4.3), offline read-only mode (4.6), accounts and security rules
   (4.8), weekly off-site backups (4.9), start-up with timeouts (4.10, issue #19), login screen
