@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  defaultPersonalSettings,
+  joinSettings,
   MAX_RECENT_COLORS,
   pushRecentColor,
+  splitSettings,
   startView,
   weekendFill,
 } from '../../../src/domain/settings.ts';
@@ -48,6 +51,27 @@ describe('startView (SPEC 5.10)', () => {
     expect(startView({ ...settings, startup: 'current' }, 2031)).toEqual({
       year: 2031,
       format: 'year',
+    });
+  });
+});
+
+describe('shared and personal settings (Decision 33)', () => {
+  it('splits into the shared tint and held mark and the personal rest, and joins back', () => {
+    const { shared, personal } = splitSettings(settings);
+    expect(shared).toEqual({ weekendTint: settings.weekendTint, heldMark: settings.heldMark });
+    expect(personal).not.toHaveProperty('weekendTint');
+    expect(personal).not.toHaveProperty('heldMark');
+    expect(joinSettings(shared, personal)).toEqual(settings);
+  });
+
+  it('defaults a new account to the current year, «Год» and the 5.10 defaults', () => {
+    expect(defaultPersonalSettings(2031)).toEqual({
+      lastYear: 2031,
+      lastFormat: 'year',
+      selectionMode: 'click-shift',
+      startup: 'last',
+      recentColors: [],
+      layers: { directionIds: [], groupIds: [], cities: [] },
     });
   });
 });

@@ -5,6 +5,29 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Added — M10a Firestore storage adapter (release/2.0; not used by the app yet)
+
+- The v2.0 `Storage` contract (SPEC 6.3): `load`, revision-checked `save`, `seedIfEmpty`,
+  `savePersonal`, `info`. The 1.x contract is kept as `FolderStorage` until M10b replaces it.
+  The `Session` interface and `SignInError` (`src/firebase/session.ts`); the implementation
+  comes in M11.
+- `src/storage/firestoreMapping.ts` (pure): `DataFile` ↔ `data/main`, `countries/{id}`,
+  `logos/{exhibitionId}` and `users/{uid}`, including the shared / personal settings split
+  (Decision 33). Orphan documents are ignored and deleted by the next save. Also the image diff
+  of a save, the split into transactions of at most 400 writes and 8 MiB, and the 900 KB guard
+  on the main document.
+- `src/storage/firestoreStorage.ts`: the Firestore adapter. Loads re-check the revision and read
+  at most 3 times. Saves are transactions that check and raise the revision and write only
+  changed images. An overwrite re-reads the image documents first. The seed is written once, in
+  a transaction. Firestore errors map to `StorageError` (`offline`, `denied`, `tooLarge`,
+  `failed`).
+- `parseDataValue` and `parsePersonalSettings` in the schema. A user without personal settings
+  gets the 5.10 defaults, opening on the current year in the «Год» format.
+- Unit tests for the mapping, the diff, the chunking and the error mapping. Emulator tests for
+  the adapter, run as allowlisted members under the real rules: round trip with flags and
+  logos, diff and orphan deletion, split saves, size guard, conflict and overwrite, seed race,
+  per-user settings, invalid and missing data, denied, offline load.
+
 ### Added — M9 Firebase foundation (release/2.0, not deployed)
 
 - Runtime dependency `firebase` (Auth and Firestore SDK, SPEC Decision 34); not used by the app

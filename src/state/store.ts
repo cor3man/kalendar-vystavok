@@ -39,7 +39,7 @@ import type {
 import { DataFileError, isAbortError } from '../storage/errors.ts';
 import type { Clock } from '../storage/folderStorage.ts';
 import { parseDataFile, serializeDataFile, type ParseResult } from '../storage/schema.ts';
-import type { BackupInfo, Storage } from '../storage/Storage.ts';
+import type { BackupInfo, FolderStorage } from '../storage/Storage.ts';
 import { createAutosave, stampForSave, type AutosaveState } from './autosave.ts';
 import { todayISO } from './clock.ts';
 import {
@@ -182,7 +182,7 @@ export interface SeedRequest {
 }
 
 export interface StoreDeps {
-  storage: Storage;
+  storage: FolderStorage;
   tabLock: TabLock;
   clock: Clock;
   appVersion: string;

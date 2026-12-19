@@ -1,7 +1,7 @@
 // zod schema of the data file (SPEC 4.1, 4.4) and the parse → migrate → validate pipeline.
 import { z } from 'zod';
 import { compareISO, isValidISO } from '../domain/dates.ts';
-import { MAX_RECENT_COLORS } from '../domain/settings.ts';
+import { MAX_RECENT_COLORS, type PersonalSettings } from '../domain/settings.ts';
 import type { DataFile } from '../domain/types.ts';
 import {
   CURRENT_SCHEMA_VERSION,
@@ -68,6 +68,33 @@ const event = z
 
 const holiday = z.object({ date: isoDate, label: z.string() });
 
+const settings = z.object({
+  lastYear: z.number().int(),
+  lastFormat: z.enum(['year', 'h1', 'h2', 'split']),
+  selectionMode: z.enum(['click-shift', 'drag']),
+  weekendTint: z.union([z.enum(['grey', 'pink']), hexColor]),
+  heldMark: z.enum(['show', 'none']),
+  startup: z.enum(['last', 'current']),
+  recentColors: z
+    .array(hexColor)
+    .max(MAX_RECENT_COLORS)
+    .refine((list) => new Set(list.map((c) => c.toUpperCase())).size === list.length, {
+      message: 'Duplicate colour',
+    }),
+  layers,
+});
+
+const personalSettings = settings.omit({ weekendTint: true, heldMark: true });
+
+/**
+ * A user's personal settings document field (SPEC 4.2), or null when missing or invalid: then
+ * the defaults apply and the data stays valid (SPEC 4.4).
+ */
+export function parsePersonalSettings(raw: unknown): PersonalSettings | null {
+  const result = personalSettings.safeParse(raw);
+  return result.success ? result.data : null;
+}
+
 /** Everything except `schemaVersion`, which the pipeline checks and sets itself. */
 const body = z
   .object({
@@ -80,21 +107,7 @@ const body = z
     holidays: z.array(holiday),
     directions: z.array(direction),
     groups: z.array(group),
-    settings: z.object({
-      lastYear: z.number().int(),
-      lastFormat: z.enum(['year', 'h1', 'h2', 'split']),
-      selectionMode: z.enum(['click-shift', 'drag']),
-      weekendTint: z.union([z.enum(['grey', 'pink']), hexColor]),
-      heldMark: z.enum(['show', 'none']),
-      startup: z.enum(['last', 'current']),
-      recentColors: z
-        .array(hexColor)
-        .max(MAX_RECENT_COLORS)
-        .refine((list) => new Set(list.map((c) => c.toUpperCase())).size === list.length, {
-          message: 'Duplicate colour',
-        }),
-      layers,
-    }),
+    settings,
   })
   .superRefine((d, ctx) => {
     const seen = new Set<string>();
@@ -194,13 +207,18 @@ function validate(raw: RawData): { data: DataFile } | { issues: string[] } {
 
 /** Parses a data file's text: JSON → version check → migrations → validation (SPEC 4.4, 4.5). */
 export function parseDataFile(text: string, options: ParseOptions = {}): ParseResult {
-  const current = options.currentVersion ?? CURRENT_SCHEMA_VERSION;
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch {
     return { kind: 'invalid', issues: ['(root): Not valid JSON'] };
   }
+  return parseDataValue(raw, options);
+}
+
+/** The same pipeline for data already parsed, e.g. reassembled from Firestore (SPEC 4.4). */
+export function parseDataValue(raw: unknown, options: ParseOptions = {}): ParseResult {
+  const current = options.currentVersion ?? CURRENT_SCHEMA_VERSION;
   if (!isRecord(raw) || raw.app !== APP_ID) {
     return { kind: 'invalid', issues: ['(root): Not a kalendar-vystavok data file'] };
   }

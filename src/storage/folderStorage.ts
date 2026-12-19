@@ -1,4 +1,4 @@
-// Storage logic shared by every adapter: the data file, backups and the external change check
+// FolderStorage logic shared by every adapter: the data file, backups and the external change check
 // (SPEC 4.2–4.5). Adapters only provide a `DataFolder` (file access) and a `FolderConnector`.
 import type { DataFile } from '../domain/types.ts';
 import {
@@ -17,8 +17,8 @@ import type {
   ConnectMode,
   ConnectResult,
   LoadResult,
-  Storage,
-  StorageInfo,
+  FolderStorage,
+  FolderStorageInfo,
   StorageStatus,
 } from './Storage.ts';
 
@@ -63,7 +63,7 @@ export function createFolderStorage(
   connector: FolderConnector,
   clock: Clock,
   parseOptions: ParseOptions = {},
-): Storage {
+): FolderStorage {
   const parse = (text: string) => parseDataFile(text, parseOptions);
   let folder: DataFolder | null = null;
   /** lastModified of the data file at the last read or write; null = it did not exist. */
@@ -190,7 +190,7 @@ export function createFolderStorage(
       return result.data;
     },
 
-    info(): StorageInfo {
+    info(): FolderStorageInfo {
       return { folderName: folder?.name ?? null, lastSavedAt };
     },
 

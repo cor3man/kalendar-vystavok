@@ -26,7 +26,8 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/domain/**', 'src/layout/**', 'src/storage/**', 'src/import/**'],
-      exclude: ['src/storage/fsAccessStorage.ts'],
+      // The Firestore adapter is covered by the emulator tests (SPEC 7.2).
+      exclude: ['src/storage/fsAccessStorage.ts', 'src/storage/firestoreStorage.ts'],
       // SPEC 7.2: at least 90 % of lines covered in domain, layout and storage.
       thresholds: { lines: 90 },
     },
