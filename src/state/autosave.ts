@@ -3,7 +3,7 @@
 import type { DataFile } from '../domain/types.ts';
 import { ExternalChangeError } from '../storage/errors.ts';
 import type { Clock } from '../storage/folderStorage.ts';
-import type { Storage } from '../storage/Storage.ts';
+import type { FolderStorage } from '../storage/Storage.ts';
 
 export const AUTOSAVE_DELAY_MS = 800;
 
@@ -24,7 +24,7 @@ export interface AutosaveState {
 export interface AutosaveDeps {
   get: () => AutosaveState;
   set: (patch: Partial<AutosaveState>) => void;
-  storage: Storage;
+  storage: FolderStorage;
   clock: Clock;
   appVersion: string;
   delayMs?: number;

@@ -1,4 +1,4 @@
-// In-memory Storage for unit tests, e2e tests (test flag) and demos (SPEC 6.2, 7.2).
+// In-memory FolderStorage for unit tests, e2e tests (test flag) and demos (SPEC 6.2, 7.2).
 // Same backup and conflict rules as the real adapter: both are built on createFolderStorage.
 import {
   createFolderStorage,
@@ -9,7 +9,7 @@ import {
   systemClock,
 } from './folderStorage.ts';
 import type { ParseOptions } from './schema.ts';
-import type { Storage, StorageStatus } from './Storage.ts';
+import type { FolderStorage, StorageStatus } from './Storage.ts';
 
 interface MemoryFile {
   text: string;
@@ -77,7 +77,7 @@ export function createMemoryFolder(clock: Clock, name = 'Memory'): MemoryFolder 
   };
 }
 
-export interface MemoryStorage extends Storage {
+export interface MemoryStorage extends FolderStorage {
   readonly folder: MemoryFolder;
   /** The next folder pick is cancelled by the user. */
   cancelNextPick(): void;

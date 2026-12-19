@@ -20,6 +20,39 @@ export const DEFAULT_PREFERENCES = {
 /** The settings a user changes in the «Настройки» dialog. */
 export type Preferences = Pick<Settings, 'selectionMode' | 'weekendTint' | 'heldMark' | 'startup'>;
 
+/** Shared by all users: they change the printout (Decision 33). Saved with the data, revision-checked. */
+export type SharedSettings = Pick<Settings, 'weekendTint' | 'heldMark'>;
+
+/** One account's view settings (Decision 33): saved per user, never revision-checked. */
+export type PersonalSettings = Omit<Settings, keyof SharedSettings>;
+
+export function splitSettings(settings: Settings): {
+  shared: SharedSettings;
+  personal: PersonalSettings;
+} {
+  const { weekendTint, heldMark, ...personal } = settings;
+  return { shared: { weekendTint, heldMark }, personal };
+}
+
+export function joinSettings(shared: SharedSettings, personal: PersonalSettings): Settings {
+  return { ...personal, weekendTint: shared.weekendTint, heldMark: shared.heldMark };
+}
+
+/**
+ * Personal settings of an account that has none yet (SPEC 4.2): the defaults of 5.10, opening on
+ * the current year (passed in) in the «Год» format.
+ */
+export function defaultPersonalSettings(currentYear: number): PersonalSettings {
+  return {
+    lastYear: currentYear,
+    lastFormat: 'year',
+    selectionMode: DEFAULT_PREFERENCES.selectionMode,
+    startup: DEFAULT_PREFERENCES.startup,
+    recentColors: [],
+    layers: { directionIds: [], groupIds: [], cities: [] },
+  };
+}
+
 /** Fill colour of Saturday and Sunday cells for a tint setting. */
 export function weekendFill(tint: WeekendTint): string {
   if (tint === 'grey') return WEEKEND_TINTS.grey;

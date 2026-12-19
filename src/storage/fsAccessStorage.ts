@@ -6,7 +6,7 @@ import {
   type DataFolder,
   type FolderConnector,
 } from './folderStorage.ts';
-import type { Storage, StorageStatus } from './Storage.ts';
+import type { FolderStorage, StorageStatus } from './Storage.ts';
 
 // Parts of the File System Access API missing from TypeScript's DOM library.
 interface PermissionMode {
@@ -183,6 +183,6 @@ function fsConnector(win: Window): FolderConnector {
   };
 }
 
-export function createFsAccessStorage(clock: Clock, win: Window = window): Storage {
+export function createFsAccessStorage(clock: Clock, win: Window = window): FolderStorage {
   return createFolderStorage(fsConnector(win), clock);
 }
