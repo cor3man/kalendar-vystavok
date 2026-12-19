@@ -2,7 +2,7 @@ import { ru } from '../../i18n/ru.ts';
 import { useCalendarStore } from '../../state/storeContext.ts';
 import styles from './Banner.module.css';
 
-/** SPEC 4.6 (another tab) and 4.4 (newer file version). */
+/** SPEC 4.4: data saved by a newer app version. */
 export function ReadOnlyBanner() {
   const readOnly = useCalendarStore((s) => s.readOnly);
   if (readOnly === null) return null;

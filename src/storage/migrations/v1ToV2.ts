@@ -6,7 +6,7 @@ function isRecord(value: unknown): value is RawData {
 }
 
 /**
- * v1 files were printed with the pink weekend tint, so they keep it; new data folders get grey.
+ * v1 files were printed with the pink weekend tint, so they keep it; new data gets grey.
  * Fields already present are kept, so a hand-edited file is not overwritten.
  */
 export const v1ToV2: Migration = (raw) => {

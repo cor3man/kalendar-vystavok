@@ -3,7 +3,7 @@ import { useCalendarStore } from '../../state/storeContext.ts';
 import controls from './controls.module.css';
 import { Dialog } from './Dialog.tsx';
 
-/** SPEC 4.3: the data file changed on disk; autosave waits for the user's choice. */
+/** SPEC 4.3: another user or window saved in between; autosave waits for the user's choice. */
 export function ConflictDialog() {
   const conflict = useCalendarStore((s) => s.saveError === 'conflict');
   const resolveConflict = useCalendarStore((s) => s.resolveConflict);

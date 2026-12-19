@@ -1,59 +1,38 @@
 // SPEC 7.1 performance with 10 years of data (2 000 events, 300 exhibitions with logos):
 // app start < 2 s, preview of a year with 200 events < 200 ms, PDF export < 3 s.
 // On CI the limits are twice the budgets; measured times are always logged (perfBudget.ts).
-// Runs on the real data-folder adapter with an OPFS folder (see storage.spec.ts), in its own
-// Playwright project after all other tests, so no parallel test competes for the CPU.
+// Runs on memoryStorage started with the data through the test flag, in its own Playwright
+// project after all other tests, so no parallel test competes for the CPU.
 import { expect, test, type Page } from '@playwright/test';
 import { ru } from '../../src/i18n/ru.ts';
 import { serializeDataFile } from '../../src/storage/schema.ts';
 import { BIG_FIRST_YEAR, buildBigData } from '../unit/helpers/bigData.ts';
 import { perfLimit, perfReport } from '../unit/helpers/perfBudget.ts';
-import { collectErrors } from './helpers.ts';
+import { collectErrors, useMemoryStorage } from './helpers.ts';
 
-const FOLDER = 'picked';
 const START_BUDGET_MS = 2000;
 const PREVIEW_BUDGET_MS = 200;
 const PDF_BUDGET_MS = 3000;
 
 test.use({ viewport: { width: 1280, height: 1100 } });
 
-async function openBigFolder(page: Page): Promise<void> {
-  await page.addInitScript((folder) => {
-    const picker = async () =>
-      (await navigator.storage.getDirectory()).getDirectoryHandle(folder, { create: true });
-    Object.assign(window, { showDirectoryPicker: picker });
-  }, FOLDER);
-  await page.goto('./');
+async function openBigData(page: Page): Promise<void> {
   const data = buildBigData();
-  const text = serializeDataFile({
+  const initialData = serializeDataFile({
     ...data,
     settings: { ...data.settings, lastYear: BIG_FIRST_YEAR, lastFormat: 'year' },
   });
-  await page.evaluate(
-    async ({ folder, text }) => {
-      const dir = await (
-        await navigator.storage.getDirectory()
-      ).getDirectoryHandle(folder, {
-        create: true,
-      });
-      const writable = await (
-        await dir.getFileHandle('kalendar-data.json', { create: true })
-      ).createWritable();
-      await writable.write(text);
-      await writable.close();
-    },
-    { folder: FOLDER, text },
-  );
-  await page.getByRole('button', { name: ru.start.open }).click();
+  await useMemoryStorage(page, { initialData });
+  await page.goto('./');
   await expect(page.getByTestId('calendar-preview')).toBeVisible();
 }
 
 test('meets the performance budgets with 10 years of data', async ({ page }) => {
   const errors = collectErrors(page);
-  await openBigFolder(page);
+  await openBigData(page);
   await expect(page.getByTestId('event-list').getByRole('row')).toHaveCount(201); // + header
 
-  // App start: reload with the remembered folder until the calendar is drawn.
+  // App start: reload until the calendar is drawn.
   const t0 = Date.now();
   await page.reload();
   await expect(page.locator('[data-testid="calendar-preview"] svg text').first()).toBeVisible();

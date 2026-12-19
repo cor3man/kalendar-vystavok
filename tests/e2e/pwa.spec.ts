@@ -2,7 +2,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { ru } from '../../src/i18n/ru.ts';
-import { collectErrors, useMemoryStorage } from './helpers.ts';
+import { collectErrors, SEED_YEAR, showYear, useMemoryStorage } from './helpers.ts';
 
 test.use({ serviceWorkers: 'allow' });
 // The update tests change the built sw.js; run this file's tests one after another.
@@ -27,9 +27,9 @@ async function waitForServiceWorker(page: Page): Promise<void> {
   });
 }
 
-async function createFolder(page: Page): Promise<void> {
-  await page.getByRole('button', { name: ru.start.create }).click();
+async function showSeed(page: Page): Promise<void> {
   await expect(page.getByTestId('calendar-preview')).toBeVisible();
+  await showYear(page, SEED_YEAR);
 }
 
 test('is installable: manifest with name, start URL and icons', async ({ page, request }) => {
@@ -57,7 +57,7 @@ test('is installable: manifest with name, start URL and icons', async ({ page, r
   await waitForServiceWorker(page);
 });
 
-test('works offline after the first visit: start, create a folder, export a PDF', async ({
+test('works offline after the first visit: start, seed, export a PDF', async ({
   page,
   context,
 }) => {
@@ -66,11 +66,15 @@ test('works offline after the first visit: start, create a folder, export a PDF'
   await page.goto('./');
   await waitForServiceWorker(page);
 
+  // An empty database again, so the seed is written offline too.
+  await page.evaluate(() => {
+    sessionStorage.clear();
+  });
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(ru.appName);
   // The seed chunk, fonts and jsPDF come from the cache.
-  await createFolder(page);
+  await showSeed(page);
   const downloading = page.waitForEvent('download');
   await page.getByRole('button', { name: ru.pdf.download }).click();
   const download = await downloading;
@@ -133,7 +137,7 @@ test('never reloads on its own while a dialog is open', async ({ page }) => {
   await useMemoryStorage(page);
   await page.goto('./');
   await waitForServiceWorker(page);
-  await createFolder(page);
+  await showSeed(page);
   await deployNewVersion(page);
   await markPage(page);
 

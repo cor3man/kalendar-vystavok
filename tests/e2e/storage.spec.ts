@@ -1,223 +1,202 @@
-// Storage flows (SPEC 4.2–4.6) on the real File System Access adapter. Playwright cannot drive the
-// native folder picker, so `showDirectoryPicker` returns a directory of the origin private file
-// system (OPFS), which supports the same handles, permissions and atomic `createWritable`.
+// Storage flows of the store and the UI (SPEC 4.2–4.4, 4.10) on memoryStorage through the test
+// flag; it keeps the Firestore documents and simulates other users and failures
+// (`window.__KALENDAR_TEST__.memory`). The same flows against the emulators come in M11.
 import { expect, test, type Page } from '@playwright/test';
 import { ru } from '../../src/i18n/ru.ts';
-import { AUTOSAVE_DELAY_MS } from '../../src/state/autosave.ts';
-import { collectErrors } from './helpers.ts';
+import type { DataFile } from '../../src/domain/types.ts';
+import { createMemoryStorage, type MemoryStorage } from '../../src/storage/memoryStorage.ts';
+import { serializeDataFile } from '../../src/storage/schema.ts';
+import fixture from '../fixtures/v3-minimal.json' with { type: 'json' };
+import {
+  clickDay,
+  collectErrors,
+  openWithSeed,
+  SEED_YEAR,
+  showYear,
+  useMemoryStorage,
+} from './helpers.ts';
 
-const FOLDER = 'picked';
+type MemoryControl =
+  { op: 'externalSave' } | { op: 'failSaves'; kind: 'failed' | 'tooLarge'; count: number };
 
-/** Picker stub; `prompt`: permission is not kept across reloads, as in a real browser restart. */
-async function stubPicker(page: Page, { prompt = false } = {}) {
-  await page.addInitScript(
-    ({ folder, prompt }) => {
-      const picker = async () =>
-        (await navigator.storage.getDirectory()).getDirectoryHandle(folder, { create: true });
-      Object.assign(window, { showDirectoryPicker: picker });
-      if (prompt) {
-        const proto = FileSystemHandle.prototype as unknown as Record<string, unknown>;
-        proto.queryPermission = () => Promise.resolve('prompt');
-        proto.requestPermission = () => Promise.resolve('granted');
-      }
-    },
-    { folder: FOLDER, prompt },
+/** The test flag as the page holds it (the app's vite-env types are not part of the e2e build). */
+type TestWindow = Window & { __KALENDAR_TEST__?: { memory?: MemoryStorage } };
+
+/** Calls a control of the memory storage inside the page. */
+async function memory(page: Page, control: MemoryControl): Promise<void> {
+  await page.evaluate((c) => {
+    const m = (window as TestWindow).__KALENDAR_TEST__?.memory;
+    if (m === undefined) throw new Error('No memory storage');
+    if (c.op === 'externalSave') m.externalSave((d: DataFile) => ({ ...d, appVersion: 'other' }));
+    else m.failSaves(c.kind, c.count);
+  }, control);
+}
+
+async function storedRevision(page: Page): Promise<unknown> {
+  return page.evaluate(
+    () => (window as TestWindow).__KALENDAR_TEST__?.memory?.documents().main?.revision,
   );
 }
 
-/** Files in the picked folder: path → text. */
-async function readFolder(page: Page): Promise<Record<string, string>> {
-  return page.evaluate(async (folder) => {
-    const out: Record<string, string> = {};
-    const walk = async (dir: FileSystemDirectoryHandle, prefix: string) => {
-      const entries = (dir as unknown as { values(): AsyncIterable<FileSystemHandle> }).values();
-      for await (const entry of entries) {
-        if (entry instanceof FileSystemDirectoryHandle)
-          await walk(entry, `${prefix}${entry.name}/`);
-        else if (entry instanceof FileSystemFileHandle) {
-          out[`${prefix}${entry.name}`] = await (await entry.getFile()).text();
-        }
-      }
-    };
-    await walk(await (await navigator.storage.getDirectory()).getDirectoryHandle(folder), '');
-    return out;
-  }, FOLDER);
-}
-
-async function writeDataFile(page: Page, text: string) {
-  // lastModified has millisecond resolution: make sure the external write is distinguishable.
-  await page.waitForTimeout(20);
-  await page.evaluate(
-    async ({ folder, text }) => {
-      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(folder);
-      const writable = await (await dir.getFileHandle('kalendar-data.json')).createWritable();
-      await writable.write(text);
-      await writable.close();
-    },
-    { folder: FOLDER, text },
-  );
-}
-
-async function createFolder(page: Page) {
-  await page.goto('./');
-  await page.getByRole('button', { name: ru.start.create }).click();
-  await expect(page.getByTestId('calendar-preview')).toBeVisible();
+async function waitSaved(page: Page) {
   await expect(page.getByTestId('save-status')).toHaveAttribute('data-status', 'saved');
 }
 
-function dataFile(files: Record<string, string>): { settings: { lastYear: number } } {
-  return JSON.parse(files['kalendar-data.json'] ?? '') as { settings: { lastYear: number } };
+const eventRows = (page: Page) => page.getByTestId('event-list').getByRole('row');
+
+/** Deletes «ТрансРоссия» (16–18 March 2027) through its dialog. */
+async function deleteFirstEvent(page: Page) {
+  await clickDay(page, '2027-03-17');
+  const dialog = page.getByTestId('event-dialog');
+  await dialog.getByRole('button', { name: ru.common.delete }).click();
+  await expect(dialog).toBeHidden();
 }
 
-function backupYear(files: Record<string, string>, path: string): number {
-  return (JSON.parse(files[path] ?? '') as { settings: { lastYear: number } }).settings.lastYear;
-}
+test('seeds an empty database on the first open; a reload keeps data and settings', async ({
+  page,
+}) => {
+  const errors = collectErrors(page);
+  await openWithSeed(page);
+  await expect(eventRows(page)).toHaveCount(10); // 9 seed events + header
+  expect(await storedRevision(page)).toBe(1);
 
-test.describe('with a paused clock', () => {
-  // Backup names use the browser's local time; UTC keeps the expected names fixed.
-  test.use({ timezoneId: 'UTC' });
-
-  test('creates a data folder, autosaves, and continues with one click after a restart', async ({
-    page,
-  }) => {
-    const errors = collectErrors(page);
-    // The clock stays paused at 10:00:00.000 except when a test step advances it, so every
-    // backup name is known in advance. Same-millisecond backups are what broke CI before.
-    await page.clock.install({ time: new Date('2027-03-14T09:00:00Z') });
-    await page.clock.pauseAt(new Date('2027-03-14T10:00:00Z'));
-    await stubPicker(page, { prompt: true });
-    await createFolder(page);
-    expect(Object.keys(await readFolder(page))).toEqual(['kalendar-data.json']);
-
-    await page.getByRole('button', { name: ru.toolbar.nextYear }).click();
-    await expect(page.getByTestId('save-status')).toHaveAttribute('data-status', 'saving');
-    await page.clock.runFor(AUTOSAVE_DELAY_MS); // the debounce fires at 10:00:00.800
-    await expect(page.getByTestId('save-status')).toHaveAttribute('data-status', 'saved');
-    expect(dataFile(await readFolder(page)).settings.lastYear).toBe(2028);
-
-    await page.reload();
-    await page.getByRole('button', { name: ru.start.resume }).click();
-    await expect(page.getByRole('spinbutton')).toHaveValue('2028');
-    await expect(page.getByTestId('save-status')).toHaveAttribute('data-status', 'saved');
-
-    // SPEC 4.3: the first edit copied the seed before overwriting it; the restart copied the
-    // edited file right after loading it. Neither copy replaces the other.
-    const files = await readFolder(page);
-    const backups = Object.keys(files)
-      .filter((f) => f.startsWith('backups/'))
-      .sort();
-    expect(backups).toHaveLength(2);
-    const [preOverwrite = '', startUp = ''] = backups;
-    expect(preOverwrite).toBe('backups/kalendar-data_2027-03-14_10-00-00-800.json');
-    expect(startUp).toBe('backups/kalendar-data_2027-03-14_10-00-00-800_2.json');
-    expect(backupYear(files, preOverwrite)).toBe(2027);
-    expect(backupYear(files, startUp)).toBe(2028);
-    expect(errors).toEqual([]);
-  });
-});
-
-test('opens the remembered folder directly while permission is granted', async ({ page }) => {
-  await stubPicker(page);
-  await createFolder(page);
-  await page.reload();
-  await expect(page.getByTestId('calendar-preview')).toBeVisible();
-});
-
-test('does not overwrite a folder that already has data', async ({ page }) => {
-  await stubPicker(page);
-  await createFolder(page);
-  await page.getByRole('button', { name: ru.toolbar.nextYear }).click();
-  await expect(page.getByTestId('save-status')).toHaveAttribute('data-status', 'saved');
-  // Start over in the same folder, as if the remembered folder were forgotten.
-  await page.evaluate(() => indexedDB.deleteDatabase('kalendar-vystavok'));
-  await page.reload();
-  await page.getByRole('button', { name: ru.start.create }).click();
-  await expect(page.getByText(ru.start.folderHasData)).toBeVisible();
-  await page.getByRole('button', { name: ru.start.openThem }).click();
-  await expect(page.getByRole('spinbutton')).toHaveValue('2028');
-});
-
-test('shows an invalid file and restores the newest valid backup', async ({ page }) => {
-  await stubPicker(page);
-  await createFolder(page);
-  await page.reload(); // writes the start backup
-  await expect(page.getByTestId('calendar-preview')).toBeVisible();
-  await writeDataFile(page, '{ not json');
+  await deleteFirstEvent(page);
+  await page.getByLabel(ru.toolbar.format).selectOption('h2');
+  await waitSaved(page);
+  expect(await storedRevision(page)).toBe(2);
 
   await page.reload();
-  await expect(page.getByTestId('invalid-screen')).toBeVisible();
-  expect((await readFolder(page))['kalendar-data.json']).toBe('{ not json');
-  await page.getByRole('button', { name: /Открыть резервную копию/ }).click();
-  await expect(page.getByTestId('calendar-preview')).toBeVisible();
-  await expect(page.getByTestId('save-status')).toHaveAttribute('data-status', 'saved');
-
-  const files = await readFolder(page);
-  expect(dataFile(files).settings.lastYear).toBe(2027);
-  const invalidCopy = Object.entries(files).find(([name]) => name.includes('_invalid_'));
-  expect(invalidCopy?.[1]).toBe('{ not json');
+  await expect(page.getByTestId('calendar-preview')).toHaveAttribute('data-format', 'h2');
+  await expect(page.getByRole('spinbutton')).toHaveValue(String(SEED_YEAR));
+  await page.getByLabel(ru.toolbar.format).selectOption('year');
+  await expect(eventRows(page)).toHaveCount(9);
+  // Not seeded again.
+  expect(await storedRevision(page)).toBe(2);
+  expect(errors).toEqual([]);
 });
 
-test('stops autosave on an external change and reloads from disk', async ({ page }) => {
-  await stubPicker(page);
-  await createFolder(page);
-  const disk = JSON.parse((await readFolder(page))['kalendar-data.json'] ?? '') as {
-    settings: { lastYear: number };
-  };
-  disk.settings.lastYear = 2033;
-  await writeDataFile(page, JSON.stringify(disk));
-
-  await page.getByRole('button', { name: ru.toolbar.nextYear }).click();
-  await expect(page.getByTestId('conflict-dialog')).toBeVisible();
-  expect(dataFile(await readFolder(page)).settings.lastYear).toBe(2033);
-  await page.getByRole('button', { name: ru.conflict.reload }).click();
-  await expect(page.getByRole('spinbutton')).toHaveValue('2033');
-});
-
-test('overwrites an external change on request', async ({ page }) => {
-  await stubPicker(page);
-  await createFolder(page);
-  await writeDataFile(page, (await readFolder(page))['kalendar-data.json'] ?? '');
-  await page.getByRole('button', { name: ru.toolbar.nextYear }).click();
-  await page.getByRole('button', { name: ru.conflict.overwrite }).click();
-  await expect(page.getByTestId('conflict-dialog')).toBeHidden();
-  await expect(page.getByTestId('save-status')).toHaveAttribute('data-status', 'saved');
-  expect(dataFile(await readFolder(page)).settings.lastYear).toBe(2028);
-});
-
-test('a second tab is read-only', async ({ page, context }) => {
-  await stubPicker(page);
-  await createFolder(page);
-  const second = await context.newPage();
-  await second.goto('./');
-  await expect(second.getByTestId('read-only-banner')).toHaveText(ru.readOnly.otherTab);
-  await expect(second.getByTestId('calendar-preview')).toBeVisible();
-  await expect(second.getByTestId('save-status')).toHaveCount(0);
-  // M4: no editing in a read-only window.
-  await expect(second.getByRole('button', { name: ru.editing.newEvent })).toBeDisabled();
-  await expect(second.getByRole('button', { name: ru.editing.catalogue })).toBeDisabled();
-  await expect(second.getByTestId('event-list').getByRole('button')).toHaveCount(0);
-  await expect(page.getByTestId('read-only-banner')).toHaveCount(0);
-});
-
-test('shows the unsupported screen without File System Access', async ({ page }) => {
-  await page.addInitScript(() => {
-    delete (window as unknown as Record<string, unknown>).showDirectoryPicker;
-    delete (Window.prototype as unknown as Record<string, unknown>).showDirectoryPicker;
-  });
-  await page.goto('./');
-  await expect(page.getByTestId('unsupported-screen')).toContainText(ru.unsupported.text);
-});
-
-test('loads the seed data only when a new folder is created', async ({ page }) => {
-  await stubPicker(page);
+test('loads the seed only when the database is empty', async ({ page }) => {
   const scripts: string[] = [];
   page.on('request', (r) => {
     if (r.resourceType() === 'script') scripts.push(r.url());
   });
+  await useMemoryStorage(page, { initialData: serializeDataFile(fixture as DataFile) });
   await page.goto('./');
-  await expect(page.getByRole('button', { name: ru.start.create })).toBeVisible();
-  expect(scripts.some((u) => /\/seed-[^/]*\.js$/.test(u))).toBe(false);
-  await page.getByRole('button', { name: ru.start.create }).click();
   await expect(page.getByTestId('calendar-preview')).toBeVisible();
-  expect(scripts.some((u) => /\/seed-[^/]*\.js$/.test(u))).toBe(true);
+  expect(scripts.some((u) => /\/seed-[^/]*\.js$/.test(u))).toBe(false);
+
+  const fresh = await page.context().newPage();
+  const freshScripts: string[] = [];
+  fresh.on('request', (r) => {
+    if (r.resourceType() === 'script') freshScripts.push(r.url());
+  });
+  await useMemoryStorage(fresh);
+  await fresh.goto('./');
+  await expect(fresh.getByTestId('calendar-preview')).toBeVisible();
+  expect(freshScripts.some((u) => /\/seed-[^/]*\.js$/.test(u))).toBe(true);
+});
+
+test.describe('another user saved in between', () => {
+  async function conflict(page: Page) {
+    await openWithSeed(page);
+    await waitSaved(page);
+    await memory(page, { op: 'externalSave' });
+    await deleteFirstEvent(page);
+    const dialog = page.getByTestId('conflict-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText(ru.conflict.title);
+    await expect(dialog).toContainText(ru.conflict.text);
+    await expect(page.getByTestId('save-status')).toHaveAttribute('data-status', 'error');
+    return dialog;
+  }
+
+  test('«Загрузить заново» loads the current data and drops this window’s change', async ({
+    page,
+  }) => {
+    const dialog = await conflict(page);
+    await dialog.getByRole('button', { name: ru.conflict.reload }).click();
+    await expect(dialog).toBeHidden();
+    await showYear(page, SEED_YEAR);
+    await expect(eventRows(page)).toHaveCount(10);
+    await waitSaved(page);
+  });
+
+  test('«Перезаписать» writes this window’s data over the other save', async ({ page }) => {
+    const dialog = await conflict(page);
+    await dialog.getByRole('button', { name: ru.conflict.overwrite }).click();
+    await expect(dialog).toBeHidden();
+    await waitSaved(page);
+    expect(await storedRevision(page)).toBe(3);
+    await page.reload();
+    await showYear(page, SEED_YEAR);
+    await expect(eventRows(page)).toHaveCount(9);
+  });
+});
+
+test('a failed save keeps the data, shows the banner and retries', async ({ page }) => {
+  await openWithSeed(page);
+  await waitSaved(page);
+  await memory(page, { op: 'failSaves', kind: 'failed', count: 1 });
+  await deleteFirstEvent(page);
+  const banner = page.getByTestId('save-error');
+  await expect(banner).toContainText(ru.save.failed);
+  await expect(eventRows(page)).toHaveCount(9);
+
+  const downloading = page.waitForEvent('download');
+  await banner.getByRole('button', { name: ru.save.downloadBackup }).click();
+  expect((await downloading).suggestedFilename()).toMatch(/^kalendar-data_.*\.json$/);
+
+  await banner.getByRole('button', { name: ru.save.retry }).click();
+  await expect(banner).toBeHidden();
+  await waitSaved(page);
+});
+
+test('a main document over the limit shows «Слишком много данных»', async ({ page }) => {
+  await openWithSeed(page);
+  await waitSaved(page);
+  await memory(page, { op: 'failSaves', kind: 'tooLarge', count: 1 });
+  await deleteFirstEvent(page);
+  await expect(page.getByTestId('save-error')).toHaveAttribute('data-error', 'tooLarge');
+  await expect(page.getByTestId('save-error')).toContainText(ru.save.tooLarge);
+});
+
+test('invalid data shows its screen and is never saved over', async ({ page }) => {
+  const documents = {
+    main: { revision: 1, countryOrder: [], app: 'kalendar-vystavok', schemaVersion: 3 },
+    countries: {},
+    logos: {},
+    users: {},
+  };
+  await useMemoryStorage(page, { documents });
+  await page.goto('./');
+  const screen = page.getByTestId('invalid-screen');
+  await expect(screen).toContainText(ru.invalid.title);
+  await screen.getByText(ru.invalid.details).click();
+  await expect(screen.locator('pre')).toContainText('events');
+  await screen.getByRole('button', { name: ru.invalid.retry }).click();
+  await expect(screen).toBeVisible();
+  expect(
+    await page.evaluate(() => (window as TestWindow).__KALENDAR_TEST__?.memory?.documents().main),
+  ).toEqual(documents.main);
+});
+
+test('a start-up error offers «Повторить»', async ({ page }) => {
+  await useMemoryStorage(page, { signedOut: true });
+  await page.goto('./');
+  const screen = page.getByTestId('startup-error');
+  await expect(screen).toContainText(ru.startup.title);
+  await expect(screen).toContainText(ru.startup.reasons.denied);
+  await screen.getByRole('button', { name: ru.startup.retry }).click();
+  await expect(screen).toBeVisible();
+  await expect(page.getByText(ru.loading)).toHaveCount(0);
+});
+
+test('data of a newer app version opens read-only', async ({ page }) => {
+  // Documents as a newer app would store them (the test flag's initialData is migrated data).
+  const newer = { ...fixture, schemaVersion: 99 } as unknown as DataFile;
+  await useMemoryStorage(page, { documents: createMemoryStorage({ initial: newer }).documents() });
+  await page.goto('./');
+  await expect(page.getByTestId('read-only-banner')).toContainText(ru.readOnly.newerVersion);
+  await expect(page.getByRole('button', { name: ru.editing.newEvent })).toBeDisabled();
+  await expect(page.getByTestId('save-status')).toHaveCount(0);
 });

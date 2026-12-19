@@ -10,26 +10,22 @@ import { UpdateBanner } from './ui/common/UpdateBanner.tsx';
 import { Toolbar } from './ui/toolbar/Toolbar.tsx';
 import { EditingDialogs } from './ui/main/EditingDialogs.tsx';
 import { MainScreen } from './ui/main/MainScreen.tsx';
-import { InvalidFileScreen } from './ui/start/InvalidFileScreen.tsx';
-import { StartScreen } from './ui/start/StartScreen.tsx';
-import { UnsupportedScreen } from './ui/start/UnsupportedScreen.tsx';
+import { InvalidDataScreen } from './ui/start/InvalidDataScreen.tsx';
+import { StartupErrorScreen } from './ui/start/StartupErrorScreen.tsx';
 
 function Screen() {
   const phase = useCalendarStore((s) => s.phase);
   switch (phase.kind) {
-    case 'checking':
-    case 'busy':
+    case 'loading':
       return (
         <p className={styles.loading} role="status">
           {ru.loading}
         </p>
       );
-    case 'unsupported':
-      return <UnsupportedScreen />;
-    case 'start':
-      return <StartScreen remembered={phase.remembered} notice={phase.notice} />;
+    case 'error':
+      return <StartupErrorScreen error={phase.error} details={phase.details} />;
     case 'invalid':
-      return <InvalidFileScreen issues={phase.issues} backup={phase.backup} />;
+      return <InvalidDataScreen issues={phase.issues} />;
     case 'ready':
       return <MainScreen />;
   }

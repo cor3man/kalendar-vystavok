@@ -7,8 +7,14 @@ type Status = 'saved' | 'saving' | 'error' | 'none';
 
 function saveStatus(s: CalendarState): Status {
   if (s.readOnly !== null) return 'none';
-  if (s.saveError !== null) return 'error';
-  if (s.saving || s.revision !== s.savedRevision) return 'saving';
+  if (s.saveError !== null || s.personalSaveFailed) return 'error';
+  if (
+    s.saving ||
+    s.revision !== s.savedRevision ||
+    s.personalRevision !== s.savedPersonalRevision
+  ) {
+    return 'saving';
+  }
   return 'saved';
 }
 

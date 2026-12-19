@@ -7,7 +7,7 @@ export const WEEKEND_TINTS = { grey: '#EFEFEF', pink: '#FCE8F1' } as const;
 /** Length of the recent-colours row (SPEC 5.4). */
 export const MAX_RECENT_COLORS = 8;
 
-/** Settings of 5.10 for new data folders; year and format come from the caller. */
+/** Settings of 5.10 for new data; year and format come from the caller. */
 export const DEFAULT_PREFERENCES = {
   selectionMode: 'click-shift',
   weekendTint: 'grey',

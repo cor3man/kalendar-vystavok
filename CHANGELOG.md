@@ -5,6 +5,54 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Changed — M10b Store and UI on the v2.0 Storage (release/2.0)
+
+- The store uses only the v2.0 `Storage` (SPEC 6.3). Start-up seeds an empty database once with
+  the lazily loaded seed (4.2), then loads the data (4.4). There is no start screen any more.
+- Settings split (Decision 33): a change of `weekendTint` or `heldMark` is a revision-checked save
+  of the data. Year, format, layers, selection mode, start-up and recent colours go to the user's
+  own document, debounced 800 ms, without a revision and never in conflict. While data of a newer
+  app is open read-only, nothing is written, personal settings included.
+- Import (4.7) first downloads the current data as
+  `kalendar-data_before-import_YYYY-MM-DD_HH-mm-ss.json`; if that download fails, nothing is
+  replaced. The import is one undo step; the personal part of the file's settings goes to the
+  importing user, the shared part to `data/main`.
+- Conflict dialog with the 4.3 texts: «Данные изменены другим пользователем», «Загрузить заново»,
+  «Перезаписать». The save error banner says «Слишком много данных для сохранения» when the main
+  document is over the limit.
+- Interim screens until M11: «Данные в базе повреждены» (details, «Повторить») and «Не удалось
+  загрузить данные» (offline, no access or failure; details, «Повторить»).
+- The real build wires `FirestoreStorage` through `src/firebase/app.ts`, in its own chunk; the
+  user is whoever Firebase Auth restores. Sign-in comes in M11, so until then this build stops on
+  the start-up error «Нет доступа к данным». release/2.0 is not deployed.
+- `memoryStorage` implements the new contract with the Firestore documents and the same mapping
+  and schema. It simulates other users' saves and failures. The e2e test flag keeps its data in
+  `sessionStorage`, so reloads keep data. It can start from given data or documents, or with
+  nobody signed in.
+
+### Removed — M10b
+
+- The data folder: the File System Access adapter, the folder storage, the backup policy and
+  backups list, the one-tab Web Lock, the start and «Браузер не поддерживается» screens, «Сменить
+  папку», and all their strings (SPEC 4.6, 4.7, 5.1).
+
+### Tests — M10b
+
+- Unit: the store on the new memory storage: seed once, load, invalid data, start-up errors and
+  retry, newer data read-only, both autosave channels, failures and `tooLarge`, conflict reload and
+  overwrite, import with the download first, and a 1.x file. Also contract tests for
+  `memoryStorage` mirroring the emulator adapter tests, the lazy storage, and the file names.
+- E2E: the storage flows on the memory flag (seed, reload, conflict, save error, too large,
+  invalid data, start-up error, newer data); import with the download first and its undo; the a11y
+  audit of the two interim screens. The settings, layers and performance specs reload through
+  the memory flag instead of an OPFS folder.
+
+### Demo — M10b
+
+`npm run test:e2e -- storage.spec.ts data.spec.ts`. In a dev build with the test flag, the app
+opens straight on the seed. «Данные» → «Импорт» of a 1.x export first downloads
+`kalendar-data_before-import_…json`, then replaces the data, and one Ctrl+Z brings it back.
+
 ### Added — M10a Firestore storage adapter (release/2.0; not used by the app yet)
 
 - The v2.0 `Storage` contract (SPEC 6.3): `load`, revision-checked `save`, `seedIfEmpty`,

@@ -6,3 +6,10 @@ import type { ISODate } from '../domain/types.ts';
 export function todayISO(now: Date = new Date()): ISODate {
   return toISO(now.getFullYear(), now.getMonth() + 1, now.getDate());
 }
+
+export interface Clock {
+  /** Epoch ms. */
+  now(): number;
+}
+
+export const systemClock: Clock = { now: () => Date.now() };

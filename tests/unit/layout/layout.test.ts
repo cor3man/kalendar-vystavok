@@ -25,7 +25,7 @@ const seed = buildSeed({
   savedAt: '2026-11-20T10:00:00.000Z',
 });
 
-/** Weekend fill of the seed's setting (grey for new data folders). */
+/** Weekend fill of the seed's setting (grey for new data). */
 const TINT = weekendFill(seed.settings.weekendTint);
 
 function run(over: Partial<LayoutInput> = {}): LayoutResult {
@@ -405,7 +405,7 @@ describe('weekend tint (3.3)', () => {
     }
   });
 
-  it('is grey for new data folders', () => {
+  it('is grey for new data', () => {
     expect(TINT).toBe('#EFEFEF');
   });
 

@@ -1,6 +1,6 @@
-// Zustand store (SPEC 6.1): the session (data folder, phases), the data, autosave state and the
-// selected year and format. The UI reaches data only here; this store reaches disk only through
-// the Storage interface (CLAUDE.md). Data edits go through pure functions of domain/editing.ts
+// Zustand store (SPEC 6.1): the start-up phases, the data, autosave state and the selected year
+// and format. The UI reaches data only here; this store reaches stored data only through the
+// Storage interface (CLAUDE.md). Data edits go through pure functions of domain/editing.ts
 // and are recorded in the undo history (SPEC 5.6).
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import {
@@ -26,7 +26,12 @@ import {
 } from '../domain/editing.ts';
 import { pruneLayers } from '../domain/layers.ts';
 import { applyLogos } from '../domain/logoImport.ts';
-import { pushRecentColor, startView, type Preferences } from '../domain/settings.ts';
+import {
+  pushRecentColor,
+  startView,
+  type Preferences,
+  type SharedSettings,
+} from '../domain/settings.ts';
 import type {
   DataFile,
   FormatId,
@@ -36,12 +41,12 @@ import type {
   ISODate,
   Layers,
 } from '../domain/types.ts';
-import { DataFileError, isAbortError } from '../storage/errors.ts';
-import type { Clock } from '../storage/folderStorage.ts';
+import { DataFileError, StorageError } from '../storage/errors.ts';
 import { parseDataFile, serializeDataFile, type ParseResult } from '../storage/schema.ts';
-import type { BackupInfo, FolderStorage } from '../storage/Storage.ts';
-import { createAutosave, stampForSave, type AutosaveState } from './autosave.ts';
-import { todayISO } from './clock.ts';
+import type { Storage } from '../storage/Storage.ts';
+import { createAutosave, stampForSave, type AutosaveState, type SaveError } from './autosave.ts';
+import { todayISO, type Clock } from './clock.ts';
+import { beforeImportFileName, exportFileName } from './fileNames.ts';
 import {
   EMPTY_HISTORY,
   record,
@@ -51,7 +56,6 @@ import {
   type History,
   type Step,
 } from './history.ts';
-import type { TabLock } from './tabLock.ts';
 
 /** Years the toolbar accepts. Orthodox Easter (holidays) is defined for 1900–2099. */
 export const MIN_YEAR = 2000;
@@ -61,20 +65,18 @@ export function clampYear(year: number): number {
   return Math.min(MAX_YEAR, Math.max(MIN_YEAR, Math.round(year)));
 }
 
-/** Message on the start screen after a connect attempt. */
-export type StartNotice = 'folderHasData' | 'folderHasNoData' | 'error';
+/** Why the start-up stopped (SPEC 4.10); the full error screen comes in M11. */
+export type StartupErrorKind = 'offline' | 'denied' | 'failed';
 
 export type Phase =
-  | { kind: 'checking' }
-  | { kind: 'unsupported' }
-  /** `remembered`: a folder handle is stored, so one click resumes (SPEC 4.2). */
-  | { kind: 'start'; remembered: boolean; notice: StartNotice | null }
-  | { kind: 'busy' }
-  /** The data file failed validation; `backup` is the newest valid one, if any (SPEC 4.4). */
-  | { kind: 'invalid'; issues: readonly string[]; backup: BackupInfo | null }
+  | { kind: 'loading' }
+  /** The stored data failed validation (SPEC 4.4); it is never overwritten. */
+  | { kind: 'invalid'; issues: readonly string[] }
+  /** `details`: technical English text, shown collapsed. */
+  | { kind: 'error'; error: StartupErrorKind; details: string }
   | { kind: 'ready' };
 
-export type ReadOnlyReason = 'otherTab' | 'newerVersion';
+export type ReadOnlyReason = 'newerVersion';
 
 /** Result of an editing action: the id of the saved item, or why it was refused. */
 export type EditOutcome = { ok: true; id: Id } | { ok: false; error: EditError };
@@ -97,27 +99,30 @@ export interface CalendarState {
   year: number;
   format: FormatId;
   readOnly: ReadOnlyReason | null;
-  folderName: string | null;
   lastSavedAt: number | null;
+  /** Shared data changes (edits, undo, shared settings); saved with a revision check. */
   revision: number;
   savedRevision: number;
+  /** Personal settings changes (Decision 33); saved to the user's own document. */
+  personalRevision: number;
+  savedPersonalRevision: number;
   saving: boolean;
-  saveError: 'failed' | 'conflict' | null;
+  saveError: SaveError | null;
+  personalSaveFailed: boolean;
   history: History;
   /** Incremented on every data edit, undo and redo (not on year / format changes). */
   editCount: number;
 
+  /** Start-up (SPEC 4.10): seeds an empty database once (4.2), then loads the data (4.4). */
   init: () => Promise<void>;
-  createFolder: () => Promise<void>;
-  openFolder: () => Promise<void>;
-  /** After `folderHasData`: open the data already in the picked folder. */
-  openPickedFolder: () => Promise<void>;
-  resume: () => Promise<void>;
-  /** Start screen: drop the remembered folder and pick another one. */
-  chooseOtherFolder: () => Promise<void>;
+  /** «Повторить» on the error and invalid-data screens: runs the start-up again. */
+  retry: () => Promise<void>;
   setYear: (year: number) => void;
   setFormat: (format: FormatId) => void;
-  /** Settings dialog (SPEC 5.10): saved, never an undo step; ignored while read-only. */
+  /**
+   * Settings dialog (SPEC 5.10): saved, never an undo step. The shared settings are ignored while
+   * read-only; the personal ones still apply.
+   */
   updatePreferences: (patch: Partial<Preferences>) => void;
   /**
    * Puts a colour first in «Последние цвета» (SPEC 5.4); not an undo step. Saving an event or an
@@ -125,26 +130,20 @@ export interface CalendarState {
    */
   rememberColor: (hex: string) => void;
   /**
-   * «Слои» (SPEC 5.11): saved in the settings, never an undo step. Works read-only too, like the
+   * «Слои» (SPEC 5.11): a personal setting, never an undo step. Works read-only too, like the
    * year and format: the filter then applies to this window only and is not written.
    */
   setLayers: (layers: Layers) => void;
   /** Parses a file picked for import (SPEC 4.7); nothing changes until `importData`. */
   readImportFile: (text: string) => ParseResult;
-  /** Replaces the data after a backup of the current file. */
+  /**
+   * Replaces the data in one undo step (SPEC 4.7), after downloading the current data. Nothing
+   * changes when that download fails.
+   */
   importData: (data: DataFile) => Promise<void>;
-  listBackups: () => Promise<BackupInfo[]>;
-  restoreBackup: (name: string) => Promise<void>;
-  /** Invalid file screen: restore the newest valid backup. */
-  restoreNewestBackup: () => Promise<void>;
   resolveConflict: (choice: 'reload' | 'overwrite') => Promise<void>;
   /** Saves pending changes now (save error "retry", before leaving the page). */
   flushSave: () => Promise<void>;
-  /**
-   * Disconnects the folder and returns to the start screen. Returns false (and stays) when changes
-   * could not be saved, unless `discard`.
-   */
-  changeFolder: (options?: { discard?: boolean }) => Promise<boolean>;
   /** JSON backup download of the current data (SPEC 4.3, 4.7). */
   exportSnapshot(): { fileName: string; text: string } | null;
 
@@ -182,18 +181,20 @@ export interface SeedRequest {
 }
 
 export interface StoreDeps {
-  storage: FolderStorage;
-  tabLock: TabLock;
+  storage: Storage;
   clock: Clock;
   appVersion: string;
-  /** False when the browser has no File System Access (SPEC 5.1 "Unsupported"). */
-  supported: boolean;
-  /** Seed data, loaded lazily so it stays out of the main bundle (SPEC §8 M3). */
+  /** Seed data, loaded lazily so it stays out of the main bundle (SPEC 4.2). */
   loadSeed: (request: SeedRequest) => Promise<DataFile>;
   /** Random id generator for new items (SPEC 4.1). */
   newId: () => Id;
+  /** Starts a JSON file download (the automatic download before an import, SPEC 4.7). */
+  download: (fileName: string, text: string) => void;
   autosaveDelayMs?: number;
 }
+
+/** The settings that change the printout and are shared by all users (Decision 33). */
+const SHARED_KEYS: readonly (keyof SharedSettings)[] = ['weekendTint', 'heldMark'];
 
 /** True when the state allows data edits. */
 export function isWritable(s: CalendarState): boolean {
@@ -209,7 +210,11 @@ export function canRedo(s: CalendarState): boolean {
 }
 
 export function hasUnsavedChanges(s: CalendarState): boolean {
-  return s.phase.kind === 'ready' && s.readOnly === null && s.revision !== s.savedRevision;
+  return (
+    s.phase.kind === 'ready' &&
+    s.readOnly === null &&
+    (s.revision !== s.savedRevision || s.personalRevision !== s.savedPersonalRevision)
+  );
 }
 
 /**
@@ -229,67 +234,83 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
   const { storage, clock, appVersion } = deps;
 
   const store = createStore<CalendarState>()((set, get) => {
-    function startPhase(remembered: boolean, notice: StartNotice | null = null): Phase {
-      return { kind: 'start', remembered, notice };
-    }
-
     /** The calendar year of the injected clock; domain code gets it passed in (CLAUDE.md). */
     function currentYear(): number {
       return Number(todayISO(new Date(clock.now())).slice(0, 4));
     }
 
-    function enterReady(loaded: DataFile, readOnly: ReadOnlyReason | null, dirty: boolean) {
+    function enterReady(loaded: DataFile, readOnly: ReadOnlyReason | null) {
       const data = withPrunedLayers(loaded);
-      const info = storage.info();
       const view = startView(data.settings, currentYear());
       set({
         phase: { kind: 'ready' },
         data,
         year: clampYear(view.year),
         format: view.format,
-        // Another tab keeps this one read-only for the whole session; a file's reason does not.
-        readOnly: get().readOnly === 'otherTab' ? 'otherTab' : readOnly,
-        folderName: info.folderName,
-        lastSavedAt: info.lastSavedAt,
-        // A dirty start (restored backup) is saved by autosave right away.
-        revision: dirty ? 1 : 0,
+        readOnly,
+        lastSavedAt: storage.info().lastSavedAt,
+        revision: 0,
         savedRevision: 0,
+        personalRevision: 0,
+        savedPersonalRevision: 0,
         saving: false,
         saveError: null,
+        personalSaveFailed: false,
         history: EMPTY_HISTORY,
       });
     }
 
-    /** Runs a connect flow; a cancelled picker returns to the start screen silently. */
-    async function connectFlow(remembered: boolean, run: () => Promise<void>) {
-      set({ phase: { kind: 'busy' } });
-      try {
-        await run();
-      } catch (error: unknown) {
-        if (!isAbortError(error)) console.error(error);
-        set({ phase: startPhase(remembered, isAbortError(error) ? null : 'error') });
+    function startupError(error: unknown): Phase {
+      if (error instanceof DataFileError && error.kind === 'invalid') {
+        return { kind: 'invalid', issues: error.issues };
       }
+      console.error(error);
+      const details = error instanceof Error ? error.message : String(error);
+      if (error instanceof StorageError && (error.kind === 'offline' || error.kind === 'denied')) {
+        return { kind: 'error', error: error.kind, details };
+      }
+      return { kind: 'error', error: 'failed', details };
     }
 
-    async function loadAndEnter(remembered: boolean): Promise<void> {
+    /** SPEC 4.10: seed an empty database once (4.2), then load (4.4). */
+    async function start(): Promise<void> {
+      set({ phase: { kind: 'loading' }, data: null, saveError: null, personalSaveFailed: false });
       try {
+        await storage.seedIfEmpty(() => {
+          const now = clock.now();
+          return deps.loadSeed({
+            currentYear: currentYear(),
+            appVersion,
+            savedAt: new Date(now).toISOString(),
+          });
+        });
         const result = await storage.load();
-        enterReady(result.data, result.readOnly, false);
+        enterReady(result.data, result.readOnly);
       } catch (error: unknown) {
-        if (!(error instanceof DataFileError)) throw error;
-        if (error.kind === 'invalid') {
-          const backup = await storage.newestValidBackup();
-          set({ phase: { kind: 'invalid', issues: error.issues, backup }, data: null });
-        } else {
-          set({ phase: startPhase(remembered, 'folderHasNoData'), data: null });
-        }
+        set({ phase: startupError(error), data: null });
       }
     }
 
+    /**
+     * Applies a settings patch; only real changes count. Shared keys raise the data revision
+     * (a revision-checked save), personal keys the personal revision (Decision 33).
+     */
     function updateSettings(patch: Partial<DataFile['settings']>) {
-      const { data, revision } = get();
-      if (data === null) return;
-      set({ data: { ...data, settings: { ...data.settings, ...patch } }, revision: revision + 1 });
+      const s = get();
+      if (s.data === null) return;
+      const current = s.data.settings;
+      const keys = (Object.keys(patch) as (keyof DataFile['settings'])[]).filter(
+        (key) =>
+          patch[key] !== undefined && JSON.stringify(patch[key]) !== JSON.stringify(current[key]),
+      );
+      if (keys.length === 0) return;
+      const shared = keys.some((key) => (SHARED_KEYS as readonly string[]).includes(key));
+      const personal = keys.some((key) => !(SHARED_KEYS as readonly string[]).includes(key));
+      set({
+        data: { ...s.data, settings: { ...current, ...patch } },
+        revision: s.revision + (shared ? 1 : 0),
+        personalRevision: s.personalRevision + (personal ? 1 : 0),
+      });
     }
 
     /** Puts a colour first in the recent row (SPEC 5.4); not an undo step. */
@@ -300,7 +321,7 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
       if (next.join() !== recent.join()) updateSettings({ recentColors: next });
     }
 
-    /** Import and restore replace the data in one undoable step (SPEC 5.6). */
+    /** Import replaces the data in one undoable step (SPEC 5.6), personal settings included. */
     function replaceData(loaded: DataFile) {
       const data = withPrunedLayers(loaded);
       const s = get();
@@ -309,6 +330,7 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
         year: clampYear(data.settings.lastYear),
         format: data.settings.lastFormat,
         revision: s.revision + 1,
+        personalRevision: s.personalRevision + 1,
         history: s.data === null ? s.history : record(s.history, snapshotOf(s.data)),
         editCount: s.editCount + 1,
       });
@@ -368,82 +390,24 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
     }
 
     return {
-      phase: { kind: 'checking' },
+      phase: { kind: 'loading' },
       data: null,
       year: MIN_YEAR,
       format: 'year',
       readOnly: null,
-      folderName: null,
       lastSavedAt: null,
       revision: 0,
       savedRevision: 0,
+      personalRevision: 0,
+      savedPersonalRevision: 0,
       saving: false,
       saveError: null,
+      personalSaveFailed: false,
       history: EMPTY_HISTORY,
       editCount: 0,
 
-      async init() {
-        if (!deps.supported) {
-          set({ phase: { kind: 'unsupported' } });
-          return;
-        }
-        if (!(await deps.tabLock.acquire())) set({ readOnly: 'otherTab' });
-        const status = await storage.status();
-        if (status === 'ready') {
-          // Permission is still granted: open the remembered folder without a click.
-          await connectFlow(true, async () => {
-            const result = await storage.connect('resume');
-            if (result === 'noData') set({ phase: startPhase(true, 'folderHasNoData') });
-            else await loadAndEnter(true);
-          });
-        } else {
-          set({ phase: startPhase(status === 'needs-permission') });
-        }
-      },
-
-      async createFolder() {
-        if (get().readOnly !== null) return;
-        await connectFlow(false, async () => {
-          const result = await storage.connect('create');
-          if (result === 'hasData') {
-            set({ phase: startPhase(false, 'folderHasData') });
-            return;
-          }
-          const now = clock.now();
-          const seed = await deps.loadSeed({
-            currentYear: Number(todayISO(new Date(now)).slice(0, 4)),
-            appVersion,
-            savedAt: new Date(now).toISOString(),
-          });
-          await storage.save(seed);
-          enterReady(seed, null, false);
-        });
-      },
-
-      async openFolder() {
-        await connectFlow(false, async () => {
-          const result = await storage.connect('open');
-          if (result === 'noData') set({ phase: startPhase(false, 'folderHasNoData') });
-          else await loadAndEnter(false);
-        });
-      },
-
-      async openPickedFolder() {
-        await connectFlow(false, () => loadAndEnter(false));
-      },
-
-      async resume() {
-        await connectFlow(true, async () => {
-          const result = await storage.connect('resume');
-          if (result === 'noData') set({ phase: startPhase(true, 'folderHasNoData') });
-          else await loadAndEnter(true);
-        });
-      },
-
-      async chooseOtherFolder() {
-        await storage.forget();
-        set({ phase: startPhase(false) });
-      },
+      init: start,
+      retry: start,
 
       setYear(year) {
         if (!Number.isFinite(year)) return;
@@ -459,48 +423,41 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
 
       updatePreferences(patch) {
         const s = get();
-        if (!isWritable(s) || s.data === null) return;
-        const current = s.data.settings;
-        const changed = (Object.keys(patch) as (keyof Preferences)[]).some(
-          (key) => patch[key] !== undefined && patch[key] !== current[key],
-        );
-        if (changed) updateSettings(patch);
+        if (s.phase.kind !== 'ready' || s.data === null) return;
+        // The shared settings change the stored data: not while read-only.
+        const allowed = isWritable(s)
+          ? patch
+          : (Object.fromEntries(
+              Object.entries(patch).filter(
+                ([key]) => !(SHARED_KEYS as readonly string[]).includes(key),
+              ),
+            ) as Partial<Preferences>);
+        updateSettings(allowed);
       },
 
       rememberColor(hex) {
-        if (isWritable(get())) rememberColor(hex);
+        if (get().phase.kind === 'ready') rememberColor(hex);
       },
 
       setLayers(layers) {
         const { data } = get();
         if (data === null) return;
         const next = pruneLayers({ ...data, settings: { ...data.settings, layers } });
-        const current = data.settings.layers;
-        if (JSON.stringify(next) !== JSON.stringify(current)) updateSettings({ layers: next });
+        updateSettings({ layers: next });
       },
 
       readImportFile: (text) => parseDataFile(text),
 
       async importData(data) {
-        requireWritable();
-        await storage.backupNow();
+        const current = requireWritable();
+        const now = clock.now();
+        // SPEC 4.7: the current data is downloaded first; if that fails, nothing is replaced.
+        deps.download(
+          beforeImportFileName(now),
+          serializeDataFile(stampForSave(current, now, appVersion)),
+        );
         replaceData(data);
-      },
-
-      listBackups: () => storage.listBackups(),
-
-      async restoreBackup(name) {
-        requireWritable();
-        replaceData(await storage.restoreBackup(name));
-      },
-
-      async restoreNewestBackup() {
-        const { phase, readOnly } = get();
-        if (phase.kind !== 'invalid' || phase.backup === null || readOnly !== null) return;
-        const { name } = phase.backup;
-        await connectFlow(false, async () => {
-          enterReady(await storage.restoreBackup(name), null, true);
-        });
+        return Promise.resolve();
       },
 
       async resolveConflict(choice) {
@@ -509,35 +466,18 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
           await autosave.overwrite();
           return;
         }
-        await connectFlow(true, () => loadAndEnter(true));
+        // «Загрузить заново»: this window's unsaved changes are lost (SPEC 4.3).
+        await start();
       },
 
       flushSave: () => autosave.flush(),
-
-      async changeFolder(options = {}) {
-        await autosave.flush();
-        if (hasUnsavedChanges(get()) && options.discard !== true) return false;
-        await storage.forget();
-        set({
-          phase: startPhase(false),
-          data: null,
-          folderName: null,
-          lastSavedAt: null,
-          revision: 0,
-          savedRevision: 0,
-          saveError: null,
-          readOnly: get().readOnly === 'otherTab' ? 'otherTab' : null,
-          history: EMPTY_HISTORY,
-        });
-        return true;
-      },
 
       exportSnapshot() {
         const { data } = get();
         if (data === null) return null;
         const now = clock.now();
         return {
-          fileName: `kalendar-data_${todayISO(new Date(now))}.json`,
+          fileName: exportFileName(now),
           text: serializeDataFile(stampForSave(data, now, appVersion)),
         };
       },
@@ -657,6 +597,12 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
 
   store.subscribe((s, prev) => {
     if (s.revision !== prev.revision && s.revision !== s.savedRevision) autosave.schedule();
+    if (
+      s.personalRevision !== prev.personalRevision &&
+      s.personalRevision !== s.savedPersonalRevision
+    ) {
+      autosave.schedulePersonal();
+    }
   });
 
   return store;

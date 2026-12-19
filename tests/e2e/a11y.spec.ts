@@ -16,20 +16,19 @@ async function expectNoViolations(page: Page): Promise<void> {
   expect(summary).toEqual([]);
 }
 
-test('start screen', async ({ page }) => {
-  await useMemoryStorage(page);
+test('start-up error screen', async ({ page }) => {
+  await useMemoryStorage(page, { signedOut: true });
   await page.goto('./');
-  await expect(page.getByRole('button', { name: ru.start.create })).toBeVisible();
+  await expect(page.getByTestId('startup-error')).toBeVisible();
   await expectNoViolations(page);
 });
 
-test('unsupported screen', async ({ page }) => {
-  await page.addInitScript(() => {
-    delete (window as unknown as Record<string, unknown>).showDirectoryPicker;
-    delete (Window.prototype as unknown as Record<string, unknown>).showDirectoryPicker;
+test('invalid data screen', async ({ page }) => {
+  await useMemoryStorage(page, {
+    documents: { main: { revision: 1, countryOrder: [] }, countries: {}, logos: {}, users: {} },
   });
   await page.goto('./');
-  await expect(page.getByTestId('unsupported-screen')).toBeVisible();
+  await expect(page.getByTestId('invalid-screen')).toBeVisible();
   await expectNoViolations(page);
 });
 
