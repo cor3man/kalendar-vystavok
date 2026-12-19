@@ -74,9 +74,11 @@ Playwright cannot drive. E2E tests therefore either
 The flag is not reachable from a URL. E2E specs have their own `tsconfig.e2e.json` with DOM
 types, because code passed to `page.evaluate` runs in the browser.
 
-Locally, Playwright reuses a preview server that is already running on port 4173 and then
-skips its own build: run `npm run build` first, or stop that server, or the tests run against
-an old `dist/`.
+Every `npm run test:e2e` builds the current code and serves it itself on its own port, 4370
+(`scripts/e2ePort.ts`). The `npm run preview` port 4173 is separate, so a manual preview can stay
+open. Playwright never reuses a running server. If port 4370 is busy, for example because of a
+stale server from an interrupted run, the run stops at once and the message says how to find
+and stop that process.
 
 Other e2e notes:
 
