@@ -176,6 +176,18 @@ describe('reassemble (SPEC 4.2, 4.4)', () => {
     expect(splitSettings(loaded.settings).shared).toEqual(splitSettings(data.settings).shared);
   });
 
+  it('adds no shared settings an older document lacks, so its migration can add them', () => {
+    const s = stored(sample());
+    const main: Record<string, unknown> = { ...s.main, schemaVersion: 1 };
+    delete main.settings;
+    const r = reassemble({ ...s, main }, DEFAULTS);
+    expect(r.kind === 'ok' && Object.keys(r.raw.settings as object)).not.toContain('weekendTint');
+    expect(r.kind === 'ok' && Object.keys(r.raw.settings as object)).not.toContain('heldMark');
+    const parsed = parseDataValue(r.kind === 'ok' ? r.raw : null);
+    expect(parsed.kind === 'ok' && parsed.data.settings.weekendTint).toBe('pink');
+    expect(parsed.kind === 'ok' && parsed.migratedFrom).toBe(1);
+  });
+
   it('leaves invalid shared data for the schema to report', () => {
     const s = stored(sample());
     const r = reassemble(

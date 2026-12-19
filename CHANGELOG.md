@@ -5,6 +5,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Fixed — loading older schema versions from Firestore (release/2.0, before M11)
+
+- Data in Firestore saved by an older app version now opens migrated, as SPEC 4.5 requires. Before
+  this, reassembling the documents added empty shared settings before the migration, which hid
+  the defaults the migration adds. A v1 main document was rejected as invalid, which would have
+  locked every user out of live data after a schema change.
+- The migrated data is saved back once by autosave, with the revision check (not an undo step).
+  If another user saved in between, the usual conflict dialog appears.
+- Tests: an emulator test loads v1 and v2 `data/main` documents, migrates them and saves them back
+  (a save that meets another save is refused). Store tests check one save-back and the conflict
+  case. A mapping test checks that missing shared settings are not added.
+
 ### Changed — M10b Store and UI on the v2.0 Storage (release/2.0)
 
 - The store uses only the v2.0 `Storage` (SPEC 6.3). Start-up seeds an empty database once with
