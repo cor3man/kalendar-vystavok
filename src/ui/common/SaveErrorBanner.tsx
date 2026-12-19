@@ -7,9 +7,15 @@ import { downloadJson } from './download.ts';
 /** SPEC 4.3: persistent banner while a save fails; the data stays in memory. */
 export function SaveErrorBanner() {
   const store = useStoreApi();
-  const failed = useCalendarStore((s) => s.saveError === 'failed');
+  const error = useCalendarStore((s) =>
+    s.saveError === 'tooLarge'
+      ? 'tooLarge'
+      : s.saveError === 'failed' || s.personalSaveFailed
+        ? 'failed'
+        : null,
+  );
   const saving = useCalendarStore((s) => s.saving);
-  if (!failed) return null;
+  if (error === null) return null;
 
   function onDownload() {
     const snapshot = store.getState().exportSnapshot();
@@ -17,8 +23,13 @@ export function SaveErrorBanner() {
   }
 
   return (
-    <div className={[styles.banner, styles.error].join(' ')} role="alert" data-testid="save-error">
-      <p className={styles.text}>{ru.save.failed}</p>
+    <div
+      className={[styles.banner, styles.error].join(' ')}
+      role="alert"
+      data-testid="save-error"
+      data-error={error}
+    >
+      <p className={styles.text}>{error === 'tooLarge' ? ru.save.tooLarge : ru.save.failed}</p>
       <div className={controls.row}>
         <button
           type="button"

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defaultPersonalSettings } from '../../../src/domain/settings.ts';
 import type { DataFile } from '../../../src/domain/types.ts';
 import {
   canRedo,
@@ -7,61 +8,95 @@ import {
   hasUnsavedChanges,
   type CalendarStore,
 } from '../../../src/state/store.ts';
-import { DATA_FILE_NAME } from '../../../src/storage/backupPolicy.ts';
-import { createMemoryStorage, type MemoryStorage } from '../../../src/storage/memoryStorage.ts';
-import { parseDataFile, serializeDataFile } from '../../../src/storage/schema.ts';
-import type { StorageStatus } from '../../../src/storage/Storage.ts';
+import { reassemble } from '../../../src/storage/firestoreMapping.ts';
+import {
+  createMemoryStorage,
+  type MemoryDocuments,
+  type MemoryStorage,
+} from '../../../src/storage/memoryStorage.ts';
+import { parseDataFile, parseDataValue, serializeDataFile } from '../../../src/storage/schema.ts';
 import fixture from '../../fixtures/v3-minimal.json' with { type: 'json' };
 
 const base = fixture as DataFile;
 const START = new Date(2027, 2, 14, 10, 0, 0).getTime();
+const UID = 'user-1';
 
 let storage: MemoryStorage;
 let store: CalendarStore;
 let seedRequests: unknown[];
+let downloads: { fileName: string; text: string }[];
+let failDownload = false;
 let idCounter = 0;
 
 interface SetupOptions {
-  status?: StorageStatus;
-  owner?: boolean;
-  supported?: boolean;
-  file?: string;
+  /** Existing data with this user's personal settings. */
+  initial?: DataFile;
+  documents?: MemoryDocuments;
+  /** Open `initial` as data saved by a newer app version (read-only). */
+  newer?: boolean;
 }
 
-function setup({ status = 'none', owner = true, supported = true, file }: SetupOptions = {}) {
+function setup({ initial, documents, newer = false }: SetupOptions = {}) {
   const clock = { now: () => Date.now() };
-  storage = createMemoryStorage({ clock, status });
-  if (file !== undefined) storage.folder.externalWrite(DATA_FILE_NAME, file);
+  const data =
+    initial === undefined
+      ? undefined
+      : newer
+        ? ({ ...initial, schemaVersion: 99 } as unknown as DataFile)
+        : initial;
+  storage = createMemoryStorage({
+    uid: UID,
+    currentYear: () => new Date(Date.now()).getFullYear(),
+    ...(data === undefined ? {} : { initial: data }),
+    ...(documents === undefined ? {} : { documents }),
+  });
   seedRequests = [];
+  downloads = [];
+  failDownload = false;
   idCounter = 0;
   store = createCalendarStore({
     storage,
-    tabLock: { acquire: () => Promise.resolve(owner) },
     clock,
     appVersion: '9.9.9',
-    supported,
     loadSeed: (request) => {
       seedRequests.push(request);
       return Promise.resolve(structuredClone(base));
     },
     newId: () => `id-${String(++idCounter)}`,
+    download: (fileName, text) => {
+      if (failDownload) throw new Error('Download blocked');
+      downloads.push({ fileName, text });
+    },
   });
   return store.getState();
 }
 
+/** The stored data as this user would load it now. */
 function onDisk(): DataFile {
-  const text = storage.folder.files.get(DATA_FILE_NAME)?.text ?? '';
-  return JSON.parse(text) as DataFile;
+  const docs = storage.documents();
+  if (docs.main === null) throw new Error('No data stored');
+  const reassembled = reassemble(
+    {
+      main: docs.main,
+      countries: new Map(Object.entries(docs.countries)),
+      logos: new Map(Object.entries(docs.logos)),
+      personal: docs.users[UID],
+    },
+    defaultPersonalSettings(2000),
+  );
+  if (reassembled.kind === 'invalid') throw new Error(reassembled.issues.join('; '));
+  const parsed = parseDataValue(reassembled.raw);
+  if (parsed.kind === 'invalid') throw new Error(parsed.issues.join('; '));
+  return parsed.data;
 }
 
-function backupCount(): number {
-  return [...storage.folder.files.keys()].filter((k) => k.startsWith('backups/')).length;
+function storedRevision(): unknown {
+  return storage.documents().main?.revision;
 }
 
-/** Store connected to a folder that holds `data`, as after "Открыть существующую". */
-async function openWith(data: DataFile = base, options: SetupOptions = {}) {
-  await setup({ ...options, file: serializeDataFile(data) }).init();
-  await store.getState().openFolder();
+/** Store with existing data, opened. */
+async function openWith(data: DataFile = base, options: Omit<SetupOptions, 'initial'> = {}) {
+  await setup({ ...options, initial: data }).init();
   expect(store.getState().phase.kind).toBe('ready');
 }
 
@@ -75,312 +110,337 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('start', () => {
-  it('shows the unsupported screen without File System Access', async () => {
-    await setup({ supported: false }).init();
-    expect(store.getState().phase).toEqual({ kind: 'unsupported' });
-  });
-
-  it('shows the start screen with or without a remembered folder', async () => {
+describe('start-up (SPEC 4.2, 4.4, 4.10)', () => {
+  it('seeds an empty database once with the lazily loaded seed, then loads it', async () => {
     await setup().init();
-    expect(store.getState().phase).toEqual({ kind: 'start', remembered: false, notice: null });
-    await setup({ status: 'needs-permission' }).init();
-    expect(store.getState().phase).toEqual({ kind: 'start', remembered: true, notice: null });
-  });
-
-  it('resumes the remembered folder with one click', async () => {
-    await setup({ status: 'needs-permission', file: serializeDataFile(base) }).init();
-    await store.getState().resume();
-    expect(store.getState()).toMatchObject({ phase: { kind: 'ready' }, data: base, year: 2027 });
-    expect(store.getState().format).toBe('h1');
-    expect(store.getState().folderName).toBe('Memory');
-  });
-
-  it('opens the remembered folder without a click while permission is granted', async () => {
-    await setup({ status: 'ready', file: serializeDataFile(base) }).init();
-    expect(store.getState().phase.kind).toBe('ready');
-  });
-
-  it('tells when the remembered folder lost its data file', async () => {
-    await setup({ status: 'ready' }).init();
-    expect(store.getState().phase).toMatchObject({ kind: 'start', notice: 'folderHasNoData' });
-    await setup({ status: 'needs-permission' }).init();
-    await store.getState().resume();
-    expect(store.getState().phase).toMatchObject({ kind: 'start', notice: 'folderHasNoData' });
-  });
-
-  it('forgets the remembered folder on "choose another"', async () => {
-    await setup({ status: 'needs-permission' }).init();
-    await store.getState().chooseOtherFolder();
-    expect(store.getState().phase).toEqual({ kind: 'start', remembered: false, notice: null });
-    expect(await storage.status()).toBe('none');
-  });
-});
-
-describe('create and open', () => {
-  it('creates a folder with the lazily loaded seed and saves it', async () => {
-    await setup().init();
-    await store.getState().createFolder();
     expect(seedRequests).toEqual([
       { currentYear: 2027, appVersion: '9.9.9', savedAt: new Date(START).toISOString() },
     ]);
+    expect(storage.writes.seed).toBe(1);
     expect(store.getState().phase.kind).toBe('ready');
-    expect(onDisk()).toEqual(base);
+    expect(store.getState().data?.events).toEqual(base.events);
+    // A user without personal settings opens on the current year in the year format.
+    expect(store.getState()).toMatchObject({ year: 2027, format: 'year', readOnly: null });
     expect(hasUnsavedChanges(store.getState())).toBe(false);
   });
 
-  it('never overwrites a folder that already has data and offers to open it', async () => {
-    const existing = { ...base, appVersion: 'existing' };
-    await setup({ file: serializeDataFile(existing) }).init();
-    await store.getState().createFolder();
-    expect(store.getState().phase).toMatchObject({ kind: 'start', notice: 'folderHasData' });
+  it('loads existing data with the personal settings and never seeds it', async () => {
+    await openWith();
     expect(seedRequests).toEqual([]);
-    await store.getState().openPickedFolder();
-    expect(store.getState().data?.appVersion).toBe('existing');
+    expect(store.getState()).toMatchObject({ data: base, year: 2027, format: 'h1' });
+    expect(store.getState().lastSavedAt).toBe(Date.parse(base.savedAt));
   });
 
-  it('returns quietly when the picker is cancelled, and reports other errors', async () => {
-    await setup().init();
-    storage.cancelNextPick();
-    await store.getState().createFolder();
-    expect(store.getState().phase).toEqual({ kind: 'start', remembered: false, notice: null });
-
-    storage.folder.failWrites();
-    await store.getState().createFolder();
-    expect(store.getState().phase).toMatchObject({ kind: 'start', notice: 'error' });
-  });
-
-  it('reports a folder without a data file on open', async () => {
-    await setup().init();
-    await store.getState().openFolder();
-    expect(store.getState().phase).toMatchObject({ kind: 'start', notice: 'folderHasNoData' });
-  });
-});
-
-describe('invalid and newer files', () => {
-  it('shows the invalid file screen without a backup', async () => {
-    await setup({ file: '{ broken' }).init();
-    await store.getState().openFolder();
-    expect(store.getState().phase).toEqual({
-      kind: 'invalid',
-      issues: ['(root): Not valid JSON'],
-      backup: null,
-    });
-  });
-
-  it('restores the newest valid backup and saves it over the invalid file', async () => {
-    await openWith({ ...base, appVersion: 'good' });
-    storage.folder.externalWrite(DATA_FILE_NAME, '{ broken');
-    vi.setSystemTime(START + 5000);
-    await store.getState().openFolder();
+  it('shows the invalid-data screen and never saves over it; retry loads again', async () => {
+    const valid = createMemoryStorage({ uid: UID, initial: base }).documents();
+    const broken = { ...valid, main: { ...valid.main, events: 'broken' } };
+    await setup({ documents: broken }).init();
     const phase = store.getState().phase;
-    expect(phase.kind === 'invalid' && phase.backup?.stamp).toBe('2027-03-14 10:00:00');
+    expect(phase.kind).toBe('invalid');
+    expect(phase.kind === 'invalid' && phase.issues.join()).toContain('events');
+    expect(store.getState().data).toBeNull();
 
-    await store.getState().restoreNewestBackup();
+    storage.setDocuments(valid);
+    await store.getState().retry();
     expect(store.getState().phase.kind).toBe('ready');
-    expect(hasUnsavedChanges(store.getState())).toBe(true);
-    await vi.advanceTimersByTimeAsync(800);
-    expect(onDisk().settings).toEqual(base.settings);
-    expect(
-      storage.folder.files.has('backups/kalendar-data_invalid_2027-03-14_10-00-05-000.json'),
-    ).toBe(true);
   });
 
-  it('opens a newer file version read-only and never saves it', async () => {
-    const text = JSON.stringify({ ...base, schemaVersion: 7 });
-    await setup({ file: text }).init();
-    await store.getState().openFolder();
+  it.each(['offline', 'denied', 'failed', 'tooLarge'] as const)(
+    'shows the start-up error for a %s storage error, and retries',
+    async (kind) => {
+      setup({ initial: base });
+      storage.failLoads(kind);
+      await store.getState().init();
+      expect(store.getState().phase).toMatchObject({
+        kind: 'error',
+        error: kind === 'tooLarge' ? 'failed' : kind,
+      });
+      await store.getState().retry();
+      expect(store.getState().phase.kind).toBe('ready');
+    },
+  );
+
+  it('reports nobody signed in as denied', async () => {
+    storage = createMemoryStorage({ uid: null });
+    store = createCalendarStore({
+      storage,
+      clock: { now: () => Date.now() },
+      appVersion: '9.9.9',
+      loadSeed: () => Promise.resolve(base),
+      newId: () => 'x',
+      download: () => undefined,
+    });
+    await store.getState().init();
+    expect(store.getState().phase).toMatchObject({ kind: 'error', error: 'denied' });
+  });
+
+  it('treats an unexpected error as failed, with the details', async () => {
+    setup({ initial: base });
+    vi.spyOn(storage, 'load').mockRejectedValueOnce(new Error('boom'));
+    await store.getState().init();
+    expect(store.getState().phase).toEqual({ kind: 'error', error: 'failed', details: 'boom' });
+  });
+
+  it('opens data of a newer app version read-only and writes nothing', async () => {
+    await openWith(base, { newer: true });
     expect(store.getState().readOnly).toBe('newerVersion');
-    store.getState().setYear(2030);
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(storage.folder.files.get(DATA_FILE_NAME)?.text).toBe(text);
-    expect(hasUnsavedChanges(store.getState())).toBe(false);
-  });
-});
-
-describe('other tab', () => {
-  it('is read-only: no create, no saves, but the data can be viewed', async () => {
-    await setup({ owner: false }).init();
-    expect(store.getState().readOnly).toBe('otherTab');
-    await store.getState().createFolder();
-    expect(store.getState().phase.kind).toBe('start');
-
-    await openWith(base, { owner: false });
-    const before = storage.folder.files.get(DATA_FILE_NAME)?.text;
+    const before = storage.documents();
     store.getState().setYear(2031);
+    store.getState().setLayers({ directionIds: [null], groupIds: [], cities: [] });
     expect(store.getState().year).toBe(2031);
     await vi.advanceTimersByTimeAsync(2000);
-    expect(storage.folder.files.get(DATA_FILE_NAME)?.text).toBe(before);
+    expect(storage.documents()).toEqual(before);
+    expect(storage.writes).toEqual({ save: 0, personal: 0, seed: 0 });
+    expect(hasUnsavedChanges(store.getState())).toBe(false);
     await expect(store.getState().importData(base)).rejects.toThrow();
   });
 });
 
 describe('autosave', () => {
-  it('saves 800 ms after the last change, with the save time and app version', async () => {
+  it('saves a data change 800 ms after the last change, with the save time and app version', async () => {
     await openWith();
     const save = vi.spyOn(storage, 'save');
-    store.getState().setYear(2028);
+    const savePersonal = vi.spyOn(storage, 'savePersonal');
+    store.getState().deleteEvent('ev-a');
     vi.advanceTimersByTime(400);
-    store.getState().setFormat('split');
+    store.getState().updatePreferences({ heldMark: 'none' });
     await vi.advanceTimersByTimeAsync(799);
     expect(save).not.toHaveBeenCalled();
     expect(hasUnsavedChanges(store.getState())).toBe(true);
     await vi.advanceTimersByTimeAsync(1);
     expect(save).toHaveBeenCalledTimes(1);
+    expect(savePersonal).not.toHaveBeenCalled();
     expect(onDisk()).toMatchObject({
-      settings: { lastYear: 2028, lastFormat: 'split' },
+      settings: { heldMark: 'none' },
       appVersion: '9.9.9',
       savedAt: new Date(START + 1200).toISOString(),
     });
+    expect(onDisk().events.some((e) => e.id === 'ev-a')).toBe(false);
+    expect(storedRevision()).toBe(2);
     expect(hasUnsavedChanges(store.getState())).toBe(false);
-    expect(store.getState().lastSavedAt).not.toBeNull();
+    expect(store.getState().lastSavedAt).toBe(START + 1200);
+  });
+
+  it('saves personal settings to the user document only, without a revision (Decision 33)', async () => {
+    await openWith();
+    const save = vi.spyOn(storage, 'save');
+    store.getState().setYear(2028);
+    vi.advanceTimersByTime(400);
+    store.getState().setFormat('split');
+    store.getState().updatePreferences({ selectionMode: 'drag' });
+    await vi.advanceTimersByTimeAsync(799);
+    expect(storage.writes.personal).toBe(0);
+    expect(hasUnsavedChanges(store.getState())).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(storage.writes.personal).toBe(1);
+    expect(save).not.toHaveBeenCalled();
+    expect(storedRevision()).toBe(1);
+    expect(onDisk().settings).toMatchObject({
+      lastYear: 2028,
+      lastFormat: 'split',
+      selectionMode: 'drag',
+    });
+    expect(storage.documents().main?.settings).toEqual({
+      weekendTint: base.settings.weekendTint,
+      heldMark: base.settings.heldMark,
+    });
+    expect(hasUnsavedChanges(store.getState())).toBe(false);
   });
 
   it('ignores a change that keeps the same value', async () => {
     await openWith();
-    const save = vi.spyOn(storage, 'save');
     store.getState().setYear(2027);
     store.getState().setFormat('h1');
     store.getState().setYear(Number.NaN);
+    store.getState().updatePreferences({ heldMark: base.settings.heldMark });
     await vi.advanceTimersByTimeAsync(2000);
-    expect(save).not.toHaveBeenCalled();
+    expect(storage.writes).toEqual({ save: 0, personal: 0, seed: 0 });
   });
 
   it('keeps the data after a failed save and retries on the next change', async () => {
     await openWith();
-    storage.folder.failWrites();
-    store.getState().setYear(2028);
+    storage.failSaves('failed');
+    store.getState().deleteEvent('ev-a');
     await vi.advanceTimersByTimeAsync(800);
     expect(store.getState().saveError).toBe('failed');
-    expect(store.getState().data?.settings.lastYear).toBe(2028);
-    expect(onDisk().settings.lastYear).toBe(2027);
+    expect(store.getState().data?.events.some((e) => e.id === 'ev-a')).toBe(false);
+    expect(onDisk().events.some((e) => e.id === 'ev-a')).toBe(true);
 
-    store.getState().setYear(2029);
+    store.getState().updatePreferences({ heldMark: 'none' });
     await vi.advanceTimersByTimeAsync(800);
     expect(store.getState().saveError).toBeNull();
+    expect(onDisk().events.some((e) => e.id === 'ev-a')).toBe(false);
+  });
+
+  it('reports a main document that is too large', async () => {
+    await openWith();
+    storage.failSaves('tooLarge');
+    store.getState().deleteEvent('ev-a');
+    await vi.advanceTimersByTimeAsync(800);
+    expect(store.getState().saveError).toBe('tooLarge');
+    await store.getState().flushSave();
+    expect(store.getState().saveError).toBeNull();
+  });
+
+  it('retries a failed personal write on the next change', async () => {
+    await openWith();
+    storage.failPersonal('offline');
+    store.getState().setYear(2028);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(store.getState().personalSaveFailed).toBe(true);
+    expect(store.getState().saveError).toBeNull();
+    expect(hasUnsavedChanges(store.getState())).toBe(true);
+    store.getState().setYear(2029);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(store.getState().personalSaveFailed).toBe(false);
     expect(onDisk().settings.lastYear).toBe(2029);
   });
 
-  it('saves at once on flush', async () => {
+  it('saves both channels at once on flush', async () => {
     await openWith();
     store.getState().setYear(2028);
+    store.getState().deleteEvent('ev-a');
     await store.getState().flushSave();
     expect(onDisk().settings.lastYear).toBe(2028);
+    expect(storage.writes).toMatchObject({ save: 1, personal: 1 });
   });
 
   it('saves changes made while a write is running', async () => {
     await openWith();
     store.getState().setYear(2028);
+    store.getState().updatePreferences({ heldMark: 'none' });
     await vi.advanceTimersByTimeAsync(800);
     store.getState().setYear(2029);
+    store.getState().updatePreferences({ weekendTint: 'pink' });
     const flushing = store.getState().flushSave();
     store.getState().setYear(2030);
+    store.getState().updatePreferences({ weekendTint: 'grey' });
     await flushing;
     await vi.advanceTimersByTimeAsync(800);
-    expect(onDisk().settings.lastYear).toBe(2030);
+    expect(onDisk().settings).toMatchObject({ lastYear: 2030, weekendTint: 'grey' });
+    expect(hasUnsavedChanges(store.getState())).toBe(false);
   });
 });
 
-describe('external change', () => {
+describe('concurrent saves (SPEC 4.3)', () => {
   async function conflict() {
     await openWith();
-    storage.folder.externalWrite(
-      DATA_FILE_NAME,
-      serializeDataFile({ ...base, appVersion: 'disk' }),
-    );
-    store.getState().setYear(2028);
+    storage.externalSave((d) => ({ ...d, appVersion: 'other' }));
+    store.getState().deleteEvent('ev-a');
     await vi.advanceTimersByTimeAsync(800);
     expect(store.getState().saveError).toBe('conflict');
   }
 
-  it('stops autosave until the user decides', async () => {
+  it('stops autosave until the user decides; personal settings still save', async () => {
     await conflict();
-    store.getState().setYear(2029);
+    store.getState().updatePreferences({ heldMark: 'none' });
+    store.getState().setYear(2031);
     await vi.advanceTimersByTimeAsync(2000);
-    expect(onDisk().appVersion).toBe('disk');
+    expect(onDisk().appVersion).toBe('other');
+    expect(onDisk().settings.lastYear).toBe(2031);
   });
 
-  it('overwrites the disk with the data of this window', async () => {
+  it('overwrites the other save with the data of this window', async () => {
     await conflict();
     await store.getState().resolveConflict('overwrite');
     expect(store.getState().saveError).toBeNull();
-    expect(onDisk().settings.lastYear).toBe(2028);
+    expect(onDisk().appVersion).toBe('9.9.9');
+    expect(onDisk().events.some((e) => e.id === 'ev-a')).toBe(false);
+    expect(storedRevision()).toBe(3);
   });
 
-  it('reloads the data from disk', async () => {
+  it('reloads the current data, dropping this window’s changes', async () => {
     await conflict();
     await store.getState().resolveConflict('reload');
     expect(store.getState()).toMatchObject({ saveError: null, phase: { kind: 'ready' } });
-    expect(store.getState().data?.appVersion).toBe('disk');
-    expect(store.getState().year).toBe(2027);
+    expect(store.getState().data?.appVersion).toBe('other');
+    expect(store.getState().data?.events.some((e) => e.id === 'ev-a')).toBe(true);
+    expect(store.getState().history.past).toEqual([]);
+    // The next change saves against the reloaded revision.
+    store.getState().deleteEvent('ev-a');
+    await vi.advanceTimersByTimeAsync(800);
+    expect(store.getState().saveError).toBeNull();
   });
 
   it('ignores resolveConflict without a conflict', async () => {
     await openWith();
     const save = vi.spyOn(storage, 'save');
     await store.getState().resolveConflict('overwrite');
+    await store.getState().resolveConflict('reload');
     expect(save).not.toHaveBeenCalled();
+    expect(store.getState().phase.kind).toBe('ready');
   });
 });
 
-describe('import, restore, export', () => {
-  it('backs up the current file, then replaces the data', async () => {
+describe('import and export (SPEC 4.7)', () => {
+  const imported = {
+    ...base,
+    events: [],
+    settings: {
+      ...base.settings,
+      lastYear: 2035,
+      lastFormat: 'year' as const,
+      weekendTint: 'pink' as const,
+    },
+  };
+
+  it('downloads the current data first, then replaces it in one undo step', async () => {
     await openWith();
-    vi.setSystemTime(START + 1000);
-    const imported = {
-      ...base,
-      settings: { ...base.settings, lastYear: 2035, lastFormat: 'year' as const },
-    };
+    vi.setSystemTime(new Date(2027, 2, 14, 9, 5, 7).getTime());
     const parsed = store.getState().readImportFile(serializeDataFile(imported));
     expect(parsed.kind).toBe('ok');
     await store.getState().importData(imported);
-    expect(backupCount()).toBe(2);
+
+    expect(downloads.map((d) => d.fileName)).toEqual([
+      'kalendar-data_before-import_2027-03-14_09-05-07.json',
+    ]);
+    const before = parseDataFile(downloads[0]?.text ?? '');
+    expect(before.kind === 'ok' && before.data.events).toEqual(base.events);
+    expect(before.kind === 'ok' && before.data.appVersion).toBe('9.9.9');
+
     expect(store.getState()).toMatchObject({ year: 2035, format: 'year' });
+    expect(store.getState().data?.events).toEqual([]);
+    expect(store.getState().history.past).toHaveLength(1);
+
     await vi.advanceTimersByTimeAsync(800);
-    expect(onDisk().settings.lastYear).toBe(2035);
+    // The shared part goes to the main document, the personal part to the user's document.
+    expect(storage.documents().main?.settings).toMatchObject({ weekendTint: 'pink' });
+    expect(onDisk().settings).toMatchObject({ lastYear: 2035, weekendTint: 'pink' });
+    expect(onDisk().events).toEqual([]);
+
+    store.getState().undo();
+    expect(store.getState().data?.events).toEqual(base.events);
   });
 
-  it('restores a backup from the list', async () => {
+  it('replaces nothing when the download fails', async () => {
     await openWith();
-    store.getState().setYear(2028);
+    failDownload = true;
+    await expect(store.getState().importData(imported)).rejects.toThrow('Download blocked');
+    expect(store.getState().data).toEqual(base);
+    expect(canUndo(store.getState())).toBe(false);
+    expect(hasUnsavedChanges(store.getState())).toBe(false);
+  });
+
+  it('imports a 1.x file of schema version 1', async () => {
+    const v1 = await import('../../fixtures/v1-minimal.json', { with: { type: 'json' } });
+    await openWith();
+    const parsed = store.getState().readImportFile(JSON.stringify(v1.default));
+    expect(parsed.kind).toBe('ok');
+    if (parsed.kind !== 'ok') return;
+    await store.getState().importData(parsed.data);
     await store.getState().flushSave();
-    const [backup] = await store.getState().listBackups();
-    vi.setSystemTime(START + 1000);
-    await store.getState().restoreBackup(backup?.name ?? '');
-    expect(store.getState().year).toBe(2027);
-    await vi.advanceTimersByTimeAsync(800);
-    expect(onDisk().settings.lastYear).toBe(2027);
+    expect(onDisk().schemaVersion).toBe(3);
+    expect(onDisk().events).toEqual(parsed.data.events);
   });
 
   it('exports the current data as a valid file named by today', async () => {
-    await setup().init();
+    setup();
     expect(store.getState().exportSnapshot()).toBeNull();
     await openWith();
     const snapshot = store.getState().exportSnapshot();
     expect(snapshot?.fileName).toBe('kalendar-data_2027-03-14.json');
     const parsed = parseDataFile(snapshot?.text ?? '');
     expect(parsed.kind === 'ok' && parsed.data.appVersion).toBe('9.9.9');
-  });
-});
-
-describe('change folder', () => {
-  it('saves pending changes, then returns to the start screen', async () => {
-    await openWith();
-    store.getState().setYear(2028);
-    expect(await store.getState().changeFolder()).toBe(true);
-    expect(onDisk().settings.lastYear).toBe(2028);
-    expect(store.getState()).toMatchObject({ phase: { kind: 'start' }, data: null });
-    expect(await storage.status()).toBe('none');
-  });
-
-  it('stays when changes cannot be saved, unless discarded', async () => {
-    await openWith();
-    storage.folder.failWrites(2);
-    store.getState().setYear(2028);
-    expect(await store.getState().changeFolder()).toBe(false);
-    expect(store.getState().phase.kind).toBe('ready');
-    expect(await store.getState().changeFolder({ discard: true })).toBe(true);
-    expect(store.getState().phase.kind).toBe('start');
   });
 });
 
@@ -512,17 +572,10 @@ describe('editing and undo', () => {
   });
 
   it('refuses edits and undo when read-only', async () => {
-    await openWith(base, { owner: false });
+    await openWith(base, { newer: true });
     expect(() => store.getState().deleteEvent('ev-a')).toThrow();
     store.getState().undo();
     expect(canUndo(store.getState())).toBe(false);
-  });
-
-  it('clears the history when another folder is opened', async () => {
-    await openWith();
-    store.getState().deleteEvent('ev-a');
-    await store.getState().changeFolder();
-    expect(store.getState().history.past).toEqual([]);
   });
 });
 
@@ -575,7 +628,7 @@ describe('settings (SPEC 5.10)', () => {
   });
 
   it('ignores preferences when read-only', async () => {
-    await openWith(base, { owner: false });
+    await openWith(base, { newer: true });
     store.getState().updatePreferences({ heldMark: 'none' });
     expect(store.getState().data?.settings.heldMark).toBe('show');
   });
@@ -725,7 +778,7 @@ describe('directions, groups and layers (SPEC 4.1, 5.5, 5.11)', () => {
   });
 
   it('applies the filter read-only without writing it', async () => {
-    await openWith(base, { owner: false });
+    await openWith(base, { newer: true });
     s().setLayers({ directionIds: [null], groupIds: [], cities: [] });
     expect(layers()?.directionIds).toEqual([null]);
     await vi.advanceTimersByTimeAsync(800);
@@ -765,8 +818,8 @@ describe('logo import (SPEC 5.12)', () => {
   });
 
   it('is refused while read-only', async () => {
-    await openWith(base, { owner: false });
-    expect(s().readOnly).toBe('otherTab');
+    await openWith(base, { newer: true });
+    expect(s().readOnly).toBe('newerVersion');
     expect(() => {
       s().applyLogos(new Map([[base.exhibitions[0]?.id ?? '', LOGO]]));
     }).toThrow();

@@ -9,11 +9,11 @@ export class ExternalChangeError extends Error {
 }
 
 export type DataFileErrorKind =
-  /** No data: no `kalendar-data.json` in the folder (1.x), no `data/main` document (v2.0). */
+  /** No data: no `data/main` document. */
   | 'notFound'
-  /** The file is not a valid data file (bad JSON, wrong shape, failed migration). */
+  /** Not valid data (bad JSON, wrong shape, failed migration). */
   | 'invalid'
-  /** The file was written by a newer app version and cannot be used for this action. */
+  /** Written by a newer app version and cannot be used for this action. */
   | 'newer';
 
 export class DataFileError extends Error {
@@ -47,14 +47,4 @@ export class StorageError extends Error {
   ) {
     super(`Storage error: ${kind}${details === '' ? '' : ` (${details})`}`, options);
   }
-}
-
-/** The user closed the folder picker or denied permission; not an error to report. */
-export function isAbortError(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'name' in error &&
-    (error.name === 'AbortError' || error.name === 'NotAllowedError')
-  );
 }

@@ -61,15 +61,15 @@ Since v2.0 the data lives in Cloud Firestore and users sign in with Google (SPEC
   Authentication → Settings → Authorized domains: add `cor3man.github.io`; Firestore →
   create `allowlist/<e-mail in lower case>` documents (no fields) for each user.
 
-### Testing the data folder
+### Testing storage
 
-The app keeps its data in a folder picked through the File System Access API (SPEC 4.2), which
-Playwright cannot drive. E2E tests therefore either
-
-- inject in-memory storage with an init script:
-  `window.__KALENDAR_TEST__ = { storage: 'memory' }` (see `tests/e2e/helpers.ts`), or
-- stub `showDirectoryPicker` to return a folder of the origin private file system, so the real
-  adapter, permissions and atomic writes run (see `tests/e2e/storage.spec.ts`).
+The app keeps its data in Cloud Firestore behind the `Storage` interface (SPEC 4.2, 6.3). E2E
+tests inject the in-memory adapter with an init script:
+`window.__KALENDAR_TEST__ = { storage: 'memory' }` (see `tests/e2e/helpers.ts`). It keeps the same
+documents as Firestore in `sessionStorage`, so a reload keeps the data; the flag can also start
+from given data (`initialData`, `documents`) or with nobody signed in (`signedOut`). The app puts
+the storage on the flag object as `memory`, so a test can simulate another user's save or a
+failing save (see `tests/e2e/storage.spec.ts`). Flows against the emulators come in M11.
 
 The flag is not reachable from a URL. E2E specs have their own `tsconfig.e2e.json` with DOM
 types, because code passed to `page.evaluate` runs in the browser.

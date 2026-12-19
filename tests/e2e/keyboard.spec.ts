@@ -3,7 +3,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { zipSync } from 'fflate';
 import { ru } from '../../src/i18n/ru.ts';
-import { useMemoryStorage } from './helpers.ts';
+import { openWithSeed } from './helpers.ts';
 
 /** Presses Tab until `target` has the focus; fails if it is not reachable. */
 async function tabTo(page: Page, target: Locator, maxSteps = 200): Promise<void> {
@@ -25,14 +25,7 @@ async function expectFocusVisible(target: Locator): Promise<void> {
 }
 
 test('create, open, delete and undo an exhibition without the mouse', async ({ page }) => {
-  await useMemoryStorage(page);
-  await page.goto('./');
-
-  const create = page.getByRole('button', { name: ru.start.create });
-  await tabTo(page, create);
-  await expectFocusVisible(create);
-  await page.keyboard.press('Enter');
-  await expect(page.getByTestId('calendar-preview')).toBeVisible();
+  await openWithSeed(page);
 
   // "+ Выставка": a new event on the first day of the page (1 January 2027).
   const newEvent = page.getByRole('button', { name: ru.editing.newEvent });
@@ -87,11 +80,7 @@ test('create, open, delete and undo an exhibition without the mouse', async ({ p
 });
 
 test('every dialog opens and closes from the keyboard and returns focus', async ({ page }) => {
-  await useMemoryStorage(page);
-  await page.goto('./');
-  await tabTo(page, page.getByRole('button', { name: ru.start.create }));
-  await page.keyboard.press('Enter');
-  await expect(page.getByTestId('calendar-preview')).toBeVisible();
+  await openWithSeed(page);
 
   const dialogs = [
     { button: ru.editing.catalogue, testId: 'catalogue-dialog' },
@@ -113,11 +102,7 @@ test('every dialog opens and closes from the keyboard and returns focus', async 
 });
 
 test('«Слои» works from the keyboard: open, check, Esc returns focus, reset', async ({ page }) => {
-  await useMemoryStorage(page);
-  await page.goto('./');
-  await tabTo(page, page.getByRole('button', { name: ru.start.create }));
-  await page.keyboard.press('Enter');
-  await expect(page.getByTestId('calendar-preview')).toBeVisible();
+  await openWithSeed(page);
 
   const opener = page.getByRole('button', { name: ru.layers.open, exact: true });
   await tabTo(page, opener);
@@ -142,11 +127,7 @@ test('«Слои» works from the keyboard: open, check, Esc returns focus, rese
 });
 
 test('directions move up and down from the keyboard', async ({ page }) => {
-  await useMemoryStorage(page);
-  await page.goto('./');
-  await tabTo(page, page.getByRole('button', { name: ru.start.create }));
-  await page.keyboard.press('Enter');
-  await expect(page.getByTestId('calendar-preview')).toBeVisible();
+  await openWithSeed(page);
 
   await tabTo(page, page.getByRole('button', { name: ru.editing.catalogue, exact: true }));
   await page.keyboard.press('Enter');
@@ -180,11 +161,7 @@ test('logo import from the keyboard: pick, apply, focus returns', async ({ page 
   // A lasting listener keeps Playwright's file-chooser interception on. With waitForEvent alone
   // it is switched on asynchronously, and a fast Enter can open the native picker instead.
   page.on('filechooser', () => undefined);
-  await useMemoryStorage(page);
-  await page.goto('./');
-  await tabTo(page, page.getByRole('button', { name: ru.start.create }));
-  await page.keyboard.press('Enter');
-  await expect(page.getByTestId('calendar-preview')).toBeVisible();
+  await openWithSeed(page);
   await tabTo(page, page.getByRole('button', { name: ru.editing.catalogue, exact: true }));
   await page.keyboard.press('Enter');
 

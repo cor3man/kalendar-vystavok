@@ -195,14 +195,7 @@ test('deleting a direction in use asks first and is one undo step', async ({ pag
 });
 
 test('the filter survives a reload', async ({ page }) => {
-  await page.addInitScript(() => {
-    const picker = async () =>
-      (await navigator.storage.getDirectory()).getDirectoryHandle('layers', { create: true });
-    Object.assign(window, { showDirectoryPicker: picker });
-  });
-  await page.goto('./');
-  await page.getByRole('button', { name: ru.start.create }).click();
-  await expect(page.getByTestId('calendar-preview')).toBeVisible();
+  await openWithSeed(page);
 
   await layersButton(page).click();
   await panel(page).getByRole('checkbox', { name: 'Москва' }).check();

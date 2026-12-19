@@ -9,7 +9,6 @@ test.use({ viewport: { width: 1280, height: 1100 } });
 
 const GREY = '#EFEFEF';
 const PINK = '#FCE8F1';
-const FOLDER = 'picked';
 
 const preview = (page: Page) => page.getByTestId('calendar-preview').locator('svg').first();
 const eventDialog = (page: Page) => page.getByTestId('event-dialog');
@@ -50,25 +49,13 @@ async function downloadPdf(page: Page): Promise<PdfSummary> {
   return { fills, ops: list.fnArray.length };
 }
 
-/** Real File System Access adapter on OPFS, so settings survive a reload (as in storage.spec). */
-async function createRealFolder(page: Page) {
-  await page.addInitScript((folder) => {
-    const picker = async () =>
-      (await navigator.storage.getDirectory()).getDirectoryHandle(folder, { create: true });
-    Object.assign(window, { showDirectoryPicker: picker });
-  }, FOLDER);
-  await page.goto('./');
-  await page.getByRole('button', { name: ru.start.create }).click();
-  await expect(page.getByTestId('calendar-preview')).toBeVisible();
-}
-
 async function waitSaved(page: Page) {
   await expect(page.getByTestId('save-status')).toHaveAttribute('data-status', 'saved');
 }
 
 test('settings apply at once, are saved and survive a reload', async ({ page }) => {
   const errors = collectErrors(page);
-  await createRealFolder(page);
+  await openWithSeed(page);
   expect(await previewFills(page)).toContain(GREY);
 
   await changeSettings(page, async (dialog) => {
@@ -96,7 +83,7 @@ test('settings apply at once, are saved and survive a reload', async ({ page }) 
 
 test("startup 'current' opens the current year in the year format", async ({ page }) => {
   await page.clock.install({ time: new Date(2031, 5, 1, 12) });
-  await createRealFolder(page);
+  await openWithSeed(page);
   await changeSettings(page, (dialog) =>
     dialog.getByRole('radio', { name: ru.settings.startupCurrent }).check(),
   );

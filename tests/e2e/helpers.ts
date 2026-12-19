@@ -11,19 +11,43 @@ export function collectErrors(page: Page): string[] {
   return errors;
 }
 
-/** Injects memoryStorage through the test flag (SPEC 7.2). */
-export async function useMemoryStorage(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    (window as unknown as { __KALENDAR_TEST__: unknown }).__KALENDAR_TEST__ = { storage: 'memory' };
-  });
+export interface MemoryFlags {
+  /** A data file (JSON text) to start from instead of an empty database. */
+  initialData?: string;
+  /** Raw documents to start from, e.g. invalid data. */
+  documents?: unknown;
+  /** Nobody signed in: the start-up ends on the error screen. */
+  signedOut?: boolean;
 }
 
-/** Memory storage + "Создать новую папку данных": the app shows the seed data. */
+/**
+ * Injects memoryStorage through the test flag (SPEC 7.2). Its documents live in sessionStorage,
+ * so a reload keeps the data; the storage itself is `window.__KALENDAR_TEST__.memory`.
+ */
+export async function useMemoryStorage(page: Page, flags: MemoryFlags = {}): Promise<void> {
+  await page.addInitScript((f) => {
+    (window as unknown as { __KALENDAR_TEST__: unknown }).__KALENDAR_TEST__ = {
+      storage: 'memory',
+      ...f,
+    };
+  }, flags);
+}
+
+/** The seed's events are in 2027; a new user opens on the current year (SPEC 4.2). */
+export const SEED_YEAR = 2027;
+
+/** Shows a year through the toolbar input. */
+export async function showYear(page: Page, year: number): Promise<void> {
+  await page.getByRole('spinbutton').fill(String(year));
+  await expect(page.getByRole('spinbutton')).toHaveValue(String(year));
+}
+
+/** Memory storage on an empty database: the app seeds it and shows the seed's year. */
 export async function openWithSeed(page: Page): Promise<void> {
   await useMemoryStorage(page);
   await page.goto('./');
-  await page.getByRole('button', { name: ru.start.create }).click();
   await expect(page.getByTestId('calendar-preview')).toBeVisible();
+  await showYear(page, SEED_YEAR);
 }
 
 /** Page point (viewport px) at the middle of a day cell's event area on the preview. */
