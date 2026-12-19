@@ -19,6 +19,9 @@ import { createFirestoreStorage } from '../../src/storage/firestoreStorage.ts';
 import type { SaveLimits } from '../../src/storage/firestoreMapping.ts';
 import { buildSeed } from '../../src/storage/seed.ts';
 import type { Storage } from '../../src/storage/Storage.ts';
+import v1File from '../fixtures/v1-minimal.json' with { type: 'json' };
+import v2File from '../fixtures/v2-minimal.json' with { type: 'json' };
+import { olderDocs } from '../unit/helpers/olderDocs.ts';
 import { assertEmulatorEnv, TEST_PROJECT_ID } from './emulatorEnv.ts';
 
 const YEAR = 2030;
@@ -212,6 +215,49 @@ describe('load and save (SPEC 4.3, 4.4)', () => {
     await expect(a.save(huge)).rejects.toMatchObject({ kind: 'tooLarge' });
     expect((await raw('data/main'))?.revision).toBe(1);
   });
+});
+
+describe('older schema versions (SPEC 4.5)', () => {
+  /** Writes `data/main` and the countries as the app of that version stored them. */
+  async function storeOlder(file: Record<string, unknown>) {
+    const docs = olderDocs(file);
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await db.doc('data/main').set(docs.main);
+      for (const [id, doc] of Object.entries(docs.countries))
+        await db.doc(`countries/${id}`).set(doc);
+    });
+  }
+
+  it.each([
+    ['v1', v1File, 1],
+    ['v2', v2File, 2],
+  ] as const)(
+    'loads a %s main document migrated, and saves it back with the revision check',
+    async (_, file, version) => {
+      await storeOlder(file);
+      const alice = client('alice').storage;
+      const loaded = await alice.load();
+      expect(loaded.migratedFrom).toBe(version);
+      expect(loaded.readOnly).toBeNull();
+      expect(loaded.data.schemaVersion).toBe(3);
+      expect(loaded.data.events).toEqual((file as { events: unknown }).events);
+      expect(loaded.data.directions).toEqual([]);
+      // v1 data keeps the pink tint it was printed with (SPEC 4.5); v2 keeps its own.
+      expect(loaded.data.settings.weekendTint).toBe(
+        (file as { settings: { weekendTint?: string } }).settings.weekendTint ?? 'pink',
+      );
+
+      // Another user saved in between: the save-back is refused, never written blindly.
+      const bob = client('bob').storage;
+      await bob.save((await bob.load()).data);
+      await expect(alice.save(loaded.data)).rejects.toBeInstanceOf(ExternalChangeError);
+
+      const again = await alice.load();
+      expect(again.migratedFrom).toBeNull();
+      expect(await raw('data/main')).toMatchObject({ schemaVersion: 3, revision: 2 });
+    },
+  );
 });
 
 describe('conflicts (SPEC 4.3)', () => {

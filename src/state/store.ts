@@ -239,7 +239,11 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
       return Number(todayISO(new Date(clock.now())).slice(0, 4));
     }
 
-    function enterReady(loaded: DataFile, readOnly: ReadOnlyReason | null) {
+    /**
+     * `migrated`: the data was upgraded from an older schema version on load; it is saved back
+     * once by autosave, with the revision check (SPEC 4.5). Not an undo step.
+     */
+    function enterReady(loaded: DataFile, readOnly: ReadOnlyReason | null, migrated = false) {
       const data = withPrunedLayers(loaded);
       const view = startView(data.settings, currentYear());
       set({
@@ -249,7 +253,7 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
         format: view.format,
         readOnly,
         lastSavedAt: storage.info().lastSavedAt,
-        revision: 0,
+        revision: migrated && readOnly === null ? 1 : 0,
         savedRevision: 0,
         personalRevision: 0,
         savedPersonalRevision: 0,
@@ -274,7 +278,17 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
 
     /** SPEC 4.10: seed an empty database once (4.2), then load (4.4). */
     async function start(): Promise<void> {
-      set({ phase: { kind: 'loading' }, data: null, saveError: null, personalSaveFailed: false });
+      // Counters reset, so a migrated load's save-back is always seen as a change (enterReady).
+      set({
+        phase: { kind: 'loading' },
+        data: null,
+        revision: 0,
+        savedRevision: 0,
+        personalRevision: 0,
+        savedPersonalRevision: 0,
+        saveError: null,
+        personalSaveFailed: false,
+      });
       try {
         await storage.seedIfEmpty(() => {
           const now = clock.now();
@@ -285,7 +299,7 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
           });
         });
         const result = await storage.load();
-        enterReady(result.data, result.readOnly);
+        enterReady(result.data, result.readOnly, result.migratedFrom !== null);
       } catch (error: unknown) {
         set({ phase: startupError(error), data: null });
       }

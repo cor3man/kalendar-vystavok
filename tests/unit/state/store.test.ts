@@ -15,7 +15,10 @@ import {
   type MemoryStorage,
 } from '../../../src/storage/memoryStorage.ts';
 import { parseDataFile, parseDataValue, serializeDataFile } from '../../../src/storage/schema.ts';
+import v1File from '../../fixtures/v1-minimal.json' with { type: 'json' };
+import v2File from '../../fixtures/v2-minimal.json' with { type: 'json' };
 import fixture from '../../fixtures/v3-minimal.json' with { type: 'json' };
+import { olderDocs } from '../helpers/olderDocs.ts';
 
 const base = fixture as DataFile;
 const START = new Date(2027, 2, 14, 10, 0, 0).getTime();
@@ -179,6 +182,34 @@ describe('start-up (SPEC 4.2, 4.4, 4.10)', () => {
     vi.spyOn(storage, 'load').mockRejectedValueOnce(new Error('boom'));
     await store.getState().init();
     expect(store.getState().phase).toEqual({ kind: 'error', error: 'failed', details: 'boom' });
+  });
+
+  it.each([
+    ['v1', v1File],
+    ['v2', v2File],
+  ] as const)('migrates %s data on load and saves it back once (SPEC 4.5)', async (_, file) => {
+    const docs = olderDocs(file);
+    await setup({ documents: { ...docs, logos: {}, users: {} } }).init();
+    expect(store.getState().phase.kind).toBe('ready');
+    expect(store.getState().data?.schemaVersion).toBe(3);
+    // Not an undo step, but a pending save.
+    expect(canUndo(store.getState())).toBe(false);
+    expect(hasUnsavedChanges(store.getState())).toBe(true);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(storage.writes.save).toBe(1);
+    expect(storage.documents().main).toMatchObject({ schemaVersion: 3, revision: 2 });
+    expect(hasUnsavedChanges(store.getState())).toBe(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(storage.writes.save).toBe(1);
+  });
+
+  it('a migrated save-back that meets another save opens the conflict dialog', async () => {
+    const docs = olderDocs(v2File);
+    await setup({ documents: { ...docs, logos: {}, users: {} } }).init();
+    storage.externalSave();
+    await vi.advanceTimersByTimeAsync(800);
+    expect(store.getState().saveError).toBe('conflict');
+    expect(storage.writes.save).toBe(0);
   });
 
   it('opens data of a newer app version read-only and writes nothing', async () => {

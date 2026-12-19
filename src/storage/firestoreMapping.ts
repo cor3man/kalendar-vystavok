@@ -1,15 +1,13 @@
 // DataFile <-> Firestore documents (SPEC 4.2), the image diff of a save and how a save is split
 // into transactions (SPEC 4.3). Pure: no Firebase SDK, so it is unit-tested without the emulator.
-import {
-  joinSettings,
-  splitSettings,
-  type PersonalSettings,
-  type SharedSettings,
-} from '../domain/settings.ts';
+import { splitSettings, type PersonalSettings, type SharedSettings } from '../domain/settings.ts';
 import type { DataFile, Exhibition, Id, ImageData } from '../domain/types.ts';
 import { parsePersonalSettings } from './schema.ts';
 
 export const MAIN_DOC = { collection: 'data', id: 'main' } as const;
+
+/** The settings stored in `data/main` (Decision 33). */
+const SHARED_KEYS: readonly (keyof SharedSettings)[] = ['weekendTint', 'heldMark'];
 export type ImageCollection = 'countries' | 'logos';
 
 /** `data/main` without the revision, which the save transaction sets. */
@@ -142,12 +140,17 @@ export function reassemble(stored: StoredDocs, defaults: PersonalSettings): Reas
 
   const personalField = isRecord(stored.personal) ? stored.personal.settings : undefined;
   const personal = parsePersonalSettings(personalField) ?? defaults;
-  const shared = isRecord(rest.settings) ? rest.settings : {};
-  const settings = joinSettings(
-    // Unchecked here: the schema validates the joined settings next (parseDataValue).
-    { weekendTint: shared.weekendTint, heldMark: shared.heldMark } as SharedSettings,
-    personal,
+  const storedSettings = isRecord(rest.settings) ? rest.settings : {};
+  // Only the shared keys the document has: an older schema version may lack them, and an
+  // undefined key would hide the default its migration adds (SPEC 4.5).
+  const shared = Object.fromEntries(
+    SHARED_KEYS.filter((key) => storedSettings[key] !== undefined).map((key) => [
+      key,
+      storedSettings[key],
+    ]),
   );
+  // Unchecked here: migrations and the schema handle the joined settings next (parseDataValue).
+  const settings = { ...personal, ...shared };
 
   return { kind: 'ok', raw: { ...rest, countries, exhibitions, settings }, revision };
 }
