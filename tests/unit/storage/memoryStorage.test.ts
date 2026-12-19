@@ -158,6 +158,15 @@ describe('personal settings (Decision 33)', () => {
         .lastYear,
     ).toBe(2040);
   });
+
+  it('are read field by field: an invalid field gets its default, the others stay (SPEC 4.4)', async () => {
+    const storage = createMemoryStorage({ uid: 'one', initial: base, currentYear: () => 2031 });
+    const docs = storage.documents();
+    const personal = { ...splitSettings(base.settings).personal, lastFormat: 'h2', lastYear: 1.5 };
+    storage.setDocuments({ ...docs, users: { one: { settings: personal } } });
+    const loaded = (await storage.load()).data.settings;
+    expect(loaded).toMatchObject({ lastYear: 2031, lastFormat: 'h2' });
+  });
 });
 
 describe('errors (SPEC 4.4, 4.10)', () => {

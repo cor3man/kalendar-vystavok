@@ -139,7 +139,8 @@ export function reassemble(stored: StoredDocs, defaults: PersonalSettings): Reas
     : rest.exhibitions;
 
   const personalField = isRecord(stored.personal) ? stored.personal.settings : undefined;
-  const personal = parsePersonalSettings(personalField) ?? defaults;
+  // Lenient, field by field (SPEC 4.4): personal settings never make the data invalid.
+  const personal = parsePersonalSettings(personalField, defaults);
   const storedSettings = isRecord(rest.settings) ? rest.settings : {};
   // Only the shared keys the document has: an older schema version may lack them, and an
   // undefined key would hide the default its migration adds (SPEC 4.5).

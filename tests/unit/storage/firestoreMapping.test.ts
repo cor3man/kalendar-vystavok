@@ -168,12 +168,23 @@ describe('reassemble (SPEC 4.2, 4.4)', () => {
   it.each([
     ['no document', undefined],
     ['no settings field', {}],
-    ['invalid settings', { settings: { lastYear: 'soon' } }],
+    ['a settings field that is not an object', { settings: ['h1'] }],
+    ['every field invalid', { settings: { lastYear: 'soon', lastFormat: 'quarter' } }],
   ])('uses the default personal settings with %s, and the data stays valid', (_l, personal) => {
     const data = sample();
     const loaded = roundTrip({ ...stored(data, 2), personal });
     expect(splitSettings(loaded.settings).personal).toEqual(DEFAULTS);
     expect(splitSettings(loaded.settings).shared).toEqual(splitSettings(data.settings).shared);
+  });
+
+  it('keeps the valid personal fields of a document with an invalid one (SPEC 4.4)', () => {
+    const data = sample();
+    const personal = { settings: { ...splitSettings(data.settings).personal, lastYear: 'soon' } };
+    const loaded = roundTrip({ ...stored(data, 2), personal });
+    expect(splitSettings(loaded.settings).personal).toEqual({
+      ...splitSettings(data.settings).personal,
+      lastYear: DEFAULTS.lastYear,
+    });
   });
 
   it('adds no shared settings an older document lacks, so its migration can add them', () => {
@@ -207,11 +218,82 @@ describe('revisionOf', () => {
   });
 });
 
-describe('parsePersonalSettings and parseDataValue', () => {
-  it('accepts personal settings without the shared fields', () => {
-    const { personal } = splitSettings(sample().settings);
-    expect(parsePersonalSettings(personal)).toEqual(personal);
-    expect(parsePersonalSettings({ ...personal, lastFormat: 'quarter' })).toBeNull();
+describe('parsePersonalSettings (lenient, field by field, SPEC 4.4) and parseDataValue', () => {
+  const personal = {
+    lastYear: 2029,
+    lastFormat: 'h2',
+    selectionMode: 'drag',
+    startup: 'current',
+    recentColors: ['#ABCDEF', '#123456'],
+    layers: { directionIds: [null, 'd1'], groupIds: ['g1'], cities: ['Москва'] },
+  } as const;
+
+  it('accepts valid personal settings without the shared fields', () => {
+    expect(parsePersonalSettings(personal, DEFAULTS)).toEqual(personal);
+  });
+
+  it.each([
+    ['lastYear', 2029.5],
+    ['lastFormat', 'quarter'],
+    ['selectionMode', 'tap'],
+    ['startup', 'never'],
+    ['recentColors', ['#ABCDEF', 'red']],
+    ['recentColors', ['#ABCDEF', '#abcdef']],
+    ['recentColors', Array.from({ length: 9 }, (_, i) => `#00000${String(i)}`)],
+    ['layers', 'all'],
+  ] as const)('defaults only an invalid %s and keeps every other field', (key, value) => {
+    const parsed = parsePersonalSettings({ ...personal, [key]: value }, DEFAULTS);
+    expect(parsed).toEqual({ ...personal, [key]: DEFAULTS[key] });
+  });
+
+  it.each([
+    'lastYear',
+    'lastFormat',
+    'selectionMode',
+    'startup',
+    'recentColors',
+    'layers',
+  ] as const)('defaults a missing %s and keeps every other field', (key) => {
+    const raw = Object.fromEntries(Object.entries(personal).filter(([k]) => k !== key));
+    expect(parsePersonalSettings(raw, DEFAULTS)).toEqual({ ...personal, [key]: DEFAULTS[key] });
+  });
+
+  it.each([
+    ['directionIds', [1]],
+    ['groupIds', [null]],
+    ['cities', 'Москва'],
+  ] as const)('defaults only an invalid layers.%s and keeps the other lists', (key, value) => {
+    const layers = { ...personal.layers, [key]: value };
+    const parsed = parsePersonalSettings({ ...personal, layers }, DEFAULTS);
+    expect(parsed.layers).toEqual({ ...personal.layers, [key]: [] });
+  });
+
+  it('defaults a missing layers list and keeps the other lists', () => {
+    const parsed = parsePersonalSettings({ ...personal, layers: { groupIds: ['g1'] } }, DEFAULTS);
+    expect(parsed.layers).toEqual({ directionIds: [], groupIds: ['g1'], cities: [] });
+  });
+
+  it.each([
+    ['undefined', undefined],
+    ['null', null],
+    ['a list', ['h1']],
+    ['a string', 'h1'],
+  ])('gives all the defaults for %s', (_l, raw) => {
+    expect(parsePersonalSettings(raw, DEFAULTS)).toEqual(DEFAULTS);
+  });
+
+  it('drops unknown and shared fields', () => {
+    const parsed = parsePersonalSettings(
+      { ...personal, weekendTint: 'pink', heldMark: 'none', colour: 'red' },
+      DEFAULTS,
+    );
+    expect(parsed).toEqual(personal);
+  });
+
+  it('never returns parts of the defaults object, so callers cannot change it', () => {
+    const parsed = parsePersonalSettings(undefined, DEFAULTS);
+    expect(parsed.layers).not.toBe(DEFAULTS.layers);
+    expect(parsed.recentColors).not.toBe(DEFAULTS.recentColors);
   });
 
   it('migrates a 1.x data file given as an object (import of a 1.x export, SPEC 4.7)', () => {

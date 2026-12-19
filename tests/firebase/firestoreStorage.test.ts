@@ -310,6 +310,28 @@ describe('personal settings (SPEC 4.2, 4.3)', () => {
     });
     expect(splitSettings((await client('bob').storage.load()).data.settings).personal).toEqual(bob);
   });
+
+  it('are read field by field: an invalid field gets its default, the others stay (SPEC 4.4)', async () => {
+    await seeded(client('alice').storage);
+    const stored = {
+      ...defaultPersonalSettings(2027),
+      lastFormat: 'h1',
+      selectionMode: 'drag',
+      startup: 'sometimes',
+      layers: { directionIds: [], groupIds: 'g1', cities: ['Минск'] },
+    };
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().doc('users/alice').set({ settings: stored });
+    });
+    const { data } = await client('alice').storage.load();
+    expect(splitSettings(data.settings).personal).toEqual({
+      ...defaultPersonalSettings(2027),
+      lastFormat: 'h1',
+      selectionMode: 'drag',
+      startup: 'last',
+      layers: { directionIds: [], groupIds: [], cities: ['Минск'] },
+    });
+  });
 });
 
 describe('errors (SPEC 4.4, 4.10)', () => {
