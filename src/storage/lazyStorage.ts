@@ -25,6 +25,7 @@ export function createLazyStorage(create: () => Promise<Storage>): Storage {
   return {
     load: async () => (await get()).load(),
     save: async (data, options) => (await get()).save(data, options),
+    checkConnection: async () => (await get()).checkConnection(),
     seedIfEmpty: async (build) => (await get()).seedIfEmpty(build),
     savePersonal: async (settings) => (await get()).savePersonal(settings),
     info: (): StorageInfo => ready?.info() ?? { lastSavedAt: null, revision: null },

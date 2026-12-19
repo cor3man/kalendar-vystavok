@@ -1,7 +1,8 @@
 // In-memory Storage for unit tests, e2e tests (test flag) and demos (SPEC 6.3, 7.2). It keeps the
 // same documents as Firestore (data/main with its revision, countries, logos, users/{uid}) and
 // reuses the pure mapping and the schema pipeline, so the settings split, migrations, newer and
-// invalid data behave as with the real adapter. It also simulates other users' saves and failures.
+// invalid data behave as with the real adapter. It also simulates other users' saves, failures and
+// being offline, with a local cache of what was last loaded or written (SPEC 4.6).
 import {
   defaultPersonalSettings,
   splitSettings,
@@ -55,6 +56,8 @@ export interface MemoryStorageOptions {
   documents?: MemoryDocuments;
   persistence?: MemoryPersistence;
   parseOptions?: ParseOptions;
+  /** Start offline (SPEC 4.6). Default online. */
+  online?: boolean;
 }
 
 export interface WriteCounts {
@@ -79,6 +82,13 @@ export interface MemoryStorage extends Storage {
   failPersonal(kind: StorageErrorKind, count?: number): void;
   /** The next `count` loads (and seed checks) fail with `kind`. */
   failLoads(kind: StorageErrorKind, count?: number): void;
+  /**
+   * Offline (false): loads read the local cache (what this storage last loaded or wrote), writes
+   * fail with `offline` and `checkConnection` answers false (SPEC 4.6).
+   */
+  setOnline(online: boolean): void;
+  /** Forgets the local cache, as signing out does (SPEC 4.6). */
+  clearCache(): void;
   /** Successful writes so far. */
   readonly writes: Readonly<WriteCounts>;
 }
@@ -104,6 +114,22 @@ function parseSavedAt(savedAt: unknown): number | null {
   return Number.isNaN(ms) ? null : ms;
 }
 
+/** What the persistence holds: the documents and this browser's local cache. */
+interface Persisted {
+  documents: MemoryDocuments;
+  cache: MemoryDocuments | null;
+}
+
+function isPersisted(value: unknown): value is Persisted {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'documents' in value &&
+    isDocuments(value.documents) &&
+    'cache' in value
+  );
+}
+
 function isDocuments(value: unknown): value is MemoryDocuments {
   return (
     typeof value === 'object' &&
@@ -120,13 +146,17 @@ export function createMemoryStorage(options: MemoryStorageOptions = {}): MemoryS
   const currentYear = options.currentYear ?? (() => new Date().getFullYear());
   const { persistence } = options;
 
+  function readPersisted(): Persisted | null {
+    const stored = persistence?.read();
+    if (stored === null || stored === undefined) return null;
+    const parsed: unknown = JSON.parse(stored);
+    return isPersisted(parsed) ? parsed : null;
+  }
+
   function initialDocuments(): MemoryDocuments {
     if (options.documents !== undefined) return clone(options.documents);
-    const stored = persistence?.read();
-    if (stored !== null && stored !== undefined) {
-      const parsed: unknown = JSON.parse(stored);
-      if (isDocuments(parsed)) return parsed;
-    }
+    const persisted = readPersisted();
+    if (persisted !== null) return persisted.documents;
     if (options.initial === undefined) return emptyDocuments();
     const users: Record<string, unknown> = {};
     if (uid !== null)
@@ -135,6 +165,9 @@ export function createMemoryStorage(options: MemoryStorageOptions = {}): MemoryS
   }
 
   let docs = initialDocuments();
+  /** This browser's local cache: the documents as last loaded or written here (SPEC 4.6). */
+  let cache: MemoryDocuments | null = readPersisted()?.cache ?? null;
+  let online = options.online ?? true;
   let knownRevision: number | null = null;
   let lastSavedAt: number | null = null;
   const writes: WriteCounts = { save: 0, personal: 0, seed: 0 };
@@ -146,7 +179,17 @@ export function createMemoryStorage(options: MemoryStorageOptions = {}): MemoryS
     };
 
   function persist() {
-    persistence?.write(JSON.stringify(docs));
+    const persisted: Persisted = { documents: docs, cache };
+    persistence?.write(JSON.stringify(persisted));
+  }
+
+  /** Keeps what this browser has just read or written, for loads while offline. */
+  function remember() {
+    cache = clone(docs);
+  }
+
+  function requireOnline() {
+    if (!online) throw new StorageError('offline', 'Simulated: no connection');
   }
   persist();
 
@@ -163,13 +206,13 @@ export function createMemoryStorage(options: MemoryStorageOptions = {}): MemoryS
     return uid;
   }
 
-  function parseStored(personal: unknown): ParseResult {
-    if (docs.main === null) throw new DataFileError('notFound');
+  function parseStored(personal: unknown, from: MemoryDocuments = docs): ParseResult {
+    if (from.main === null) throw new DataFileError('notFound');
     const reassembled = reassemble(
       {
-        main: docs.main,
-        countries: new Map(Object.entries(docs.countries)),
-        logos: new Map(Object.entries(docs.logos)),
+        main: from.main,
+        countries: new Map(Object.entries(from.countries)),
+        logos: new Map(Object.entries(from.logos)),
         personal,
       },
       defaultPersonalSettings(currentYear()),
@@ -181,15 +224,30 @@ export function createMemoryStorage(options: MemoryStorageOptions = {}): MemoryS
   function load(): Promise<LoadResult> {
     const id = requireUid();
     maybeFail('load');
-    const parsed = parseStored(docs.users[id]);
-    if (parsed.kind === 'invalid') throw new DataFileError('invalid', parsed.issues);
-    knownRevision = revisionOf(docs.main);
-    lastSavedAt = parseSavedAt(docs.main?.savedAt);
+    const fromCache = !online;
+    const from = fromCache ? cache : docs;
+    if (from === null) throw new StorageError('offline', 'Simulated: no connection, no cache');
+    const parsed = parseStored(from.users[id], from);
+    if (parsed.kind === 'invalid') {
+      const users = from.users[id] === undefined ? {} : { [id]: from.users[id] };
+      throw new DataFileError('invalid', parsed.issues, clone({ ...from, users }));
+    }
+    knownRevision = revisionOf(from.main);
+    lastSavedAt = parseSavedAt(from.main?.savedAt);
+    if (!fromCache) {
+      remember();
+      persist();
+    }
     return Promise.resolve(
       parsed.kind === 'newer'
-        ? { data: parsed.data, readOnly: 'newerVersion', migratedFrom: null }
-        : { data: parsed.data, readOnly: null, migratedFrom: parsed.migratedFrom },
+        ? { data: parsed.data, readOnly: 'newerVersion', migratedFrom: null, fromCache }
+        : { data: parsed.data, readOnly: null, migratedFrom: parsed.migratedFrom, fromCache },
     );
+  }
+
+  function checkConnection(): Promise<boolean> {
+    requireUid();
+    return Promise.resolve(online);
   }
 
   function save(data: DataFile, saveOptions: { force?: boolean } = {}): Promise<void> {
@@ -199,21 +257,27 @@ export function createMemoryStorage(options: MemoryStorageOptions = {}): MemoryS
     if (mainBytes > MAX_MAIN_BYTES) {
       throw new StorageError('tooLarge', `Main document ${String(mainBytes)} bytes`);
     }
-    if (knownRevision === null) throw new StorageError('failed', 'Save before the data was loaded');
+    // A forced save may come before a load: an import written over invalid data (SPEC 4.4).
+    if (knownRevision === null && !force) {
+      throw new StorageError('failed', 'Save before the data was loaded');
+    }
+    requireOnline();
     maybeFail('save');
     const current = docs.main === null ? null : revisionOf(docs.main);
     if (!force && current !== knownRevision) throw new ExternalChangeError();
-    const revision = (force ? (current ?? 0) : knownRevision) + 1;
+    const revision = (force ? (current ?? 0) : (knownRevision ?? 0)) + 1;
     docs = { ...docsOf(data, revision), users: docs.users };
     knownRevision = revision;
     lastSavedAt = parseSavedAt(data.savedAt);
     writes.save++;
+    remember();
     persist();
     return Promise.resolve();
   }
 
   async function seedIfEmpty(build: () => Promise<DataFile>): Promise<'seeded' | 'exists'> {
     requireUid();
+    requireOnline();
     maybeFail('load');
     // A function, not a narrowed field: another client may seed while the seed is built.
     const exists = () => docs.main !== null;
@@ -224,15 +288,18 @@ export function createMemoryStorage(options: MemoryStorageOptions = {}): MemoryS
     knownRevision = 1;
     lastSavedAt = parseSavedAt(data.savedAt);
     writes.seed++;
+    remember();
     persist();
     return 'seeded';
   }
 
   function savePersonal(settings: PersonalSettings): Promise<void> {
     const id = requireUid();
+    requireOnline();
     maybeFail('personal');
     docs = { ...docs, users: { ...docs.users, [id]: clone(toPersonalDoc(settings)) } };
     writes.personal++;
+    if (cache !== null) cache = { ...cache, users: clone(docs.users) };
     persist();
     return Promise.resolve();
   }
@@ -249,6 +316,7 @@ export function createMemoryStorage(options: MemoryStorageOptions = {}): MemoryS
   return {
     load: () => async(load),
     save: (data, saveOptions) => async(() => save(data, saveOptions)),
+    checkConnection: () => async(checkConnection),
     seedIfEmpty: (build) => async(() => seedIfEmpty(build)),
     savePersonal: (settings) => async(() => savePersonal(settings)),
     info: (): StorageInfo => ({ lastSavedAt, revision: knownRevision }),
@@ -277,6 +345,13 @@ export function createMemoryStorage(options: MemoryStorageOptions = {}): MemoryS
     },
     failLoads(kind, count = 1) {
       failures.load = { kind, count };
+    },
+    setOnline(value) {
+      online = value;
+    },
+    clearCache() {
+      cache = null;
+      persist();
     },
     writes,
   };

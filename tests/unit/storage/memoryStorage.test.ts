@@ -45,10 +45,11 @@ describe('seed (SPEC 4.2)', () => {
 describe('load and save (SPEC 4.3, 4.4)', () => {
   it('round-trips the data with flags, logos and the personal settings', async () => {
     const storage = createMemoryStorage({ initial: withLogo });
-    const { data, readOnly, migratedFrom } = await storage.load();
+    const { data, readOnly, migratedFrom, fromCache } = await storage.load();
     expect(data).toEqual(withLogo);
     expect(readOnly).toBeNull();
     expect(migratedFrom).toBeNull();
+    expect(fromCache).toBe(false);
     expect(storage.info()).toEqual({ revision: 1, lastSavedAt: Date.parse(base.savedAt) });
 
     const next = { ...data, events: [], savedAt: '2027-04-01T00:00:00.000Z' };
@@ -68,6 +69,17 @@ describe('load and save (SPEC 4.3, 4.4)', () => {
   it('refuses a save before a load', async () => {
     const storage = createMemoryStorage({ initial: base });
     await expect(storage.save(base)).rejects.toMatchObject({ kind: 'failed' });
+  });
+
+  it('allows a forced save before a load: an import over invalid data (SPEC 4.4)', async () => {
+    const docs = createMemoryStorage({ initial: base }).documents();
+    const storage = createMemoryStorage({
+      documents: { ...docs, main: { ...docs.main, revision: 6, events: 'broken' } },
+    });
+    await expect(storage.load()).rejects.toMatchObject({ kind: 'invalid' });
+    await storage.save(withLogo, { force: true });
+    expect(storage.documents().main?.revision).toBe(7);
+    expect((await storage.load()).data.exhibitions).toEqual(withLogo.exhibitions);
   });
 
   it('refuses a main document larger than the limit', async () => {
@@ -169,6 +181,65 @@ describe('personal settings (Decision 33)', () => {
   });
 });
 
+describe('offline (SPEC 4.6)', () => {
+  it('loads the local cache, read from the last load, while offline', async () => {
+    const storage = createMemoryStorage({ initial: base });
+    await storage.load();
+    storage.externalSave((d) => ({ ...d, events: [] }));
+    storage.setOnline(false);
+    expect(await storage.checkConnection()).toBe(false);
+    const cached = await storage.load();
+    expect(cached.fromCache).toBe(true);
+    expect(cached.data.events).toEqual(base.events);
+    storage.setOnline(true);
+    expect(await storage.checkConnection()).toBe(true);
+    const fresh = await storage.load();
+    expect(fresh.fromCache).toBe(false);
+    expect(fresh.data.events).toEqual([]);
+  });
+
+  it('refuses every write while offline, and keeps pending data for later', async () => {
+    const storage = createMemoryStorage({ initial: base });
+    await storage.load();
+    storage.setOnline(false);
+    const personal = splitSettings(base.settings).personal;
+    await expect(storage.save(base)).rejects.toMatchObject({ kind: 'offline' });
+    await expect(storage.savePersonal(personal)).rejects.toMatchObject({ kind: 'offline' });
+    await expect(storage.seedIfEmpty(() => Promise.resolve(base))).rejects.toMatchObject({
+      kind: 'offline',
+    });
+    storage.setOnline(true);
+    await storage.save({ ...base, events: [] });
+    expect(storage.documents().main?.revision).toBe(2);
+  });
+
+  it('is offline with no data when nothing is cached', async () => {
+    const storage = createMemoryStorage({ initial: base, online: false });
+    await expect(storage.load()).rejects.toMatchObject({ kind: 'offline' });
+  });
+
+  it('caches its own writes and keeps the cache across instances until it is cleared', async () => {
+    let text: string | null = null;
+    const persistence = {
+      read: () => text,
+      write: (t: string) => {
+        text = t;
+      },
+    };
+    const first = createMemoryStorage({ persistence, initial: base });
+    await first.load();
+    await first.save({ ...base, events: [] });
+    await first.savePersonal({ ...splitSettings(base.settings).personal, lastYear: 2044 });
+    const second = createMemoryStorage({ persistence, online: false });
+    const cached = await second.load();
+    expect(cached.data.events).toEqual([]);
+    expect(cached.data.settings.lastYear).toBe(2044);
+    second.clearCache();
+    const third = createMemoryStorage({ persistence, online: false });
+    await expect(third.load()).rejects.toMatchObject({ kind: 'offline' });
+  });
+});
+
 describe('errors (SPEC 4.4, 4.10)', () => {
   it('reports missing data', async () => {
     await expect(createMemoryStorage().load()).rejects.toMatchObject({ kind: 'notFound' });
@@ -184,6 +255,18 @@ describe('errors (SPEC 4.4, 4.10)', () => {
       documents: { ...docs, main: { ...docs.main, events: [{ id: 1 }] } },
     });
     await expect(badEvents.load()).rejects.toMatchObject({ kind: 'invalid' });
+  });
+
+  it('gives the raw documents with invalid data, only the user’s own settings (SPEC 4.4)', async () => {
+    const docs: MemoryDocuments = createMemoryStorage({ initial: base, uid: 'one' }).documents();
+    const broken = { ...docs, main: { ...docs.main, events: 'broken' } };
+    const storage = createMemoryStorage({
+      uid: 'one',
+      documents: { ...broken, users: { ...broken.users, two: { settings: {} } } },
+    });
+    const error: unknown = await storage.load().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(DataFileError);
+    expect((error as DataFileError).raw).toEqual(broken);
   });
 
   it('is denied when nobody is signed in', async () => {

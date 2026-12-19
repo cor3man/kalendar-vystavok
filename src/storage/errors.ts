@@ -22,6 +22,8 @@ export class DataFileError extends Error {
     readonly kind: DataFileErrorKind,
     /** Technical details (English), shown collapsed on the error screen. */
     readonly issues: readonly string[] = [],
+    /** 'invalid' from a load: the stored documents as read, for the download of SPEC 4.4. */
+    readonly raw?: unknown,
   ) {
     super(`Data file error: ${kind}${issues.length > 0 ? ` (${issues.join('; ')})` : ''}`);
   }
