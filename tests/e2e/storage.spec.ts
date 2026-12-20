@@ -180,17 +180,6 @@ test('invalid data shows its screen and is never saved over', async ({ page }) =
   ).toEqual(documents.main);
 });
 
-test('a start-up error offers «Повторить»', async ({ page }) => {
-  await useMemoryStorage(page, { signedOut: true });
-  await page.goto('./');
-  const screen = page.getByTestId('startup-error');
-  await expect(screen).toContainText(ru.startup.title);
-  await expect(screen).toContainText(ru.startup.reasons.denied);
-  await screen.getByRole('button', { name: ru.startup.retry }).click();
-  await expect(screen).toBeVisible();
-  await expect(page.getByText(ru.loading)).toHaveCount(0);
-});
-
 test('data of a newer app version opens read-only', async ({ page }) => {
   // Documents as a newer app would store them (the test flag's initialData is migrated data).
   const newer = { ...fixture, schemaVersion: 99 } as unknown as DataFile;

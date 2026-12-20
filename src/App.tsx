@@ -4,12 +4,15 @@ import { appVersion } from './version.ts';
 import { ru } from './i18n/ru.ts';
 import { useCalendarStore } from './state/storeContext.ts';
 import { ConflictDialog } from './ui/common/ConflictDialog.tsx';
+import { OfflineBanner } from './ui/common/OfflineBanner.tsx';
 import { ReadOnlyBanner } from './ui/common/ReadOnlyBanner.tsx';
 import { SaveErrorBanner } from './ui/common/SaveErrorBanner.tsx';
 import { UpdateBanner } from './ui/common/UpdateBanner.tsx';
 import { Toolbar } from './ui/toolbar/Toolbar.tsx';
 import { EditingDialogs } from './ui/main/EditingDialogs.tsx';
 import { MainScreen } from './ui/main/MainScreen.tsx';
+import { LoginScreen } from './ui/login/LoginScreen.tsx';
+import { NoAccessScreen } from './ui/login/NoAccessScreen.tsx';
 import { InvalidDataScreen } from './ui/start/InvalidDataScreen.tsx';
 import { StartupErrorScreen } from './ui/start/StartupErrorScreen.tsx';
 
@@ -22,6 +25,10 @@ function Screen() {
           {ru.loading}
         </p>
       );
+    case 'login':
+      return <LoginScreen signingIn={phase.signingIn} error={phase.error} />;
+    case 'noAccess':
+      return <NoAccessScreen />;
     case 'error':
       return <StartupErrorScreen error={phase.error} details={phase.details} />;
     case 'invalid':
@@ -40,6 +47,7 @@ export function App() {
         {ready && <Toolbar />}
       </header>
       <UpdateBanner />
+      <OfflineBanner />
       <ReadOnlyBanner />
       <SaveErrorBanner />
       <main className={styles.main}>

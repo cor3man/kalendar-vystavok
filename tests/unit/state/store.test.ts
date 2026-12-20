@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultPersonalSettings } from '../../../src/domain/settings.ts';
 import type { DataFile } from '../../../src/domain/types.ts';
+import { createMemorySession, type MemorySession } from '../../../src/firebase/memorySession.ts';
+import { SignInError, type SignedInUser } from '../../../src/firebase/session.ts';
+import { RECHECK_INTERVAL_MS } from '../../../src/state/connectivity.ts';
+import { AppLoadError } from '../../../src/state/lazyBackend.ts';
+import { STEP_TIMEOUT_MS } from '../../../src/state/startup.ts';
 import {
   canRedo,
   canUndo,
@@ -23,8 +28,18 @@ import { olderDocs } from '../helpers/olderDocs.ts';
 const base = fixture as DataFile;
 const START = new Date(2027, 2, 14, 10, 0, 0).getTime();
 const UID = 'user-1';
+const USER: SignedInUser = { uid: UID, email: 'user.one@example.com' };
 
 let storage: MemoryStorage;
+let session: MemorySession;
+let reload: ReturnType<typeof vi.fn<() => void>>;
+let browserOnline = true;
+let connectivityListeners: (() => void)[][] = [[], []];
+
+/** Fires the browser's `online` (true) or `offline` (false) event. */
+function fireConnectivity(online: boolean) {
+  for (const listener of connectivityListeners[online ? 1 : 0] ?? []) listener();
+}
 let store: CalendarStore;
 let seedRequests: unknown[];
 let downloads: { fileName: string; text: string }[];
@@ -37,9 +52,21 @@ interface SetupOptions {
   documents?: MemoryDocuments;
   /** Open `initial` as data saved by a newer app version (read-only). */
   newer?: boolean;
+  /** Nobody signed in at start. */
+  signedOut?: boolean;
+  /** The signed-in account is not on the allowlist. */
+  notMember?: boolean;
+  prepare?: () => Promise<void>;
 }
 
-function setup({ initial, documents, newer = false }: SetupOptions = {}) {
+function setup({
+  initial,
+  documents,
+  newer = false,
+  signedOut = false,
+  notMember = false,
+  prepare,
+}: SetupOptions = {}) {
   const clock = { now: () => Date.now() };
   const data =
     initial === undefined
@@ -53,12 +80,31 @@ function setup({ initial, documents, newer = false }: SetupOptions = {}) {
     ...(data === undefined ? {} : { initial: data }),
     ...(documents === undefined ? {} : { documents }),
   });
+  session = createMemorySession({
+    storage,
+    account: USER,
+    user: signedOut ? null : USER,
+    notMember,
+    win: {
+      addEventListener: (type, listener) => {
+        connectivityListeners[type === 'online' ? 1 : 0]?.push(listener);
+      },
+      removeEventListener: () => undefined,
+    },
+  });
+  connectivityListeners = [[], []];
+  reload = vi.fn<() => void>();
+  browserOnline = true;
   seedRequests = [];
   downloads = [];
   failDownload = false;
   idCounter = 0;
   store = createCalendarStore({
     storage,
+    session,
+    reload,
+    isBrowserOnline: () => browserOnline,
+    ...(prepare === undefined ? {} : { prepare }),
     clock,
     appVersion: '9.9.9',
     loadSeed: (request) => {
@@ -148,40 +194,85 @@ describe('start-up (SPEC 4.2, 4.4, 4.10)', () => {
     expect(store.getState().phase.kind).toBe('ready');
   });
 
-  it.each(['offline', 'denied', 'failed', 'tooLarge'] as const)(
+  it.each(['offline', 'failed', 'tooLarge'] as const)(
     'shows the start-up error for a %s storage error, and retries',
     async (kind) => {
       setup({ initial: base });
-      storage.failLoads(kind);
+      // Offline, the seed check fails too and the load finds nothing cached (SPEC 4.6).
+      storage.failLoads(kind, kind === 'offline' ? 2 : 1);
       await store.getState().init();
       expect(store.getState().phase).toMatchObject({
         kind: 'error',
         error: kind === 'tooLarge' ? 'failed' : kind,
+        reload: false,
       });
+      // Signed in already: «Выйти» is offered with the error.
+      expect(store.getState().user).toEqual(USER);
       await store.getState().retry();
       expect(store.getState().phase.kind).toBe('ready');
+      expect(reload).not.toHaveBeenCalled();
     },
   );
-
-  it('reports nobody signed in as denied', async () => {
-    storage = createMemoryStorage({ uid: null });
-    store = createCalendarStore({
-      storage,
-      clock: { now: () => Date.now() },
-      appVersion: '9.9.9',
-      loadSeed: () => Promise.resolve(base),
-      newId: () => 'x',
-      download: () => undefined,
-    });
-    await store.getState().init();
-    expect(store.getState().phase).toMatchObject({ kind: 'error', error: 'denied' });
-  });
 
   it('treats an unexpected error as failed, with the details', async () => {
     setup({ initial: base });
     vi.spyOn(storage, 'load').mockRejectedValueOnce(new Error('boom'));
     await store.getState().init();
-    expect(store.getState().phase).toEqual({ kind: 'error', error: 'failed', details: 'boom' });
+    expect(store.getState().phase).toEqual({
+      kind: 'error',
+      error: 'failed',
+      details: 'boom',
+      reload: false,
+    });
+  });
+
+  it('never stays on «Загрузка…»: a load that never ends is a timeout after 15 s', async () => {
+    setup({ initial: base });
+    vi.spyOn(storage, 'load').mockReturnValueOnce(new Promise(() => undefined));
+    void store.getState().init();
+    await vi.advanceTimersByTimeAsync(STEP_TIMEOUT_MS - 1);
+    expect(store.getState().phase.kind).toBe('loading');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.getState().phase).toMatchObject({ kind: 'error', error: 'timeout' });
+    await store.getState().retry();
+    expect(store.getState().phase.kind).toBe('ready');
+  });
+
+  it('ignores the late outcome of an earlier start-up', async () => {
+    setup({ initial: base });
+    let finish: () => void = () => undefined;
+    const load = storage.load.bind(storage);
+    vi.spyOn(storage, 'load').mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          finish = () => {
+            storage.failLoads('failed');
+            load().then(resolve, reject);
+          };
+        }),
+    );
+    const first = store.getState().init();
+    const second = store.getState().retry();
+    await second;
+    expect(store.getState().phase.kind).toBe('ready');
+    finish();
+    await first;
+    expect(store.getState().phase.kind).toBe('ready');
+  });
+
+  it('«Повторить» reloads the page when the app’s own code did not load', async () => {
+    setup({
+      initial: base,
+      prepare: () =>
+        Promise.reject(
+          new AppLoadError(new TypeError('Failed to fetch dynamically imported module')),
+        ),
+    });
+    await store.getState().init();
+    expect(store.getState().phase).toMatchObject({ kind: 'error', error: 'failed', reload: true });
+    expect(store.getState().user).toBeNull();
+    await store.getState().retry();
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -224,6 +315,231 @@ describe('start-up (SPEC 4.2, 4.4, 4.10)', () => {
     expect(storage.writes).toEqual({ save: 0, personal: 0, seed: 0 });
     expect(hasUnsavedChanges(store.getState())).toBe(false);
     await expect(store.getState().importData(base)).rejects.toThrow();
+  });
+});
+
+describe('login and sign-out (SPEC 5.13)', () => {
+  it('shows the login screen when nobody is signed in, then signs in and opens the data', async () => {
+    await setup({ initial: base, signedOut: true }).init();
+    expect(store.getState().phase).toEqual({ kind: 'login', signingIn: false, error: null });
+    expect(store.getState().user).toBeNull();
+    const signingIn = store.getState().signIn();
+    expect(store.getState().phase).toMatchObject({ kind: 'login', signingIn: true });
+    await signingIn;
+    expect(store.getState().phase.kind).toBe('ready');
+    expect(store.getState().user).toEqual(USER);
+  });
+
+  it.each(['popupClosed', 'popupBlocked', 'offline', 'failed'] as const)(
+    'keeps the login screen with the %s error; the next try works',
+    async (kind) => {
+      await setup({ initial: base, signedOut: true }).init();
+      session.failSignIn(kind);
+      await store.getState().signIn();
+      const { phase } = store.getState();
+      expect(phase).toMatchObject({ kind: 'login', signingIn: false });
+      expect(phase.kind === 'login' && phase.error).toBeInstanceOf(SignInError);
+      expect(phase.kind === 'login' && phase.error?.kind).toBe(kind);
+      await store.getState().signIn();
+      expect(store.getState().phase.kind).toBe('ready');
+    },
+  );
+
+  it('ignores a second click while signing in', async () => {
+    await setup({ initial: base, signedOut: true }).init();
+    const signIn = vi.spyOn(session, 'signIn');
+    const first = store.getState().signIn();
+    await store.getState().signIn();
+    await first;
+    expect(signIn).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows «Нет доступа» with the account when the rules deny it', async () => {
+    await setup({ initial: base, notMember: true }).init();
+    expect(store.getState().phase).toEqual({ kind: 'noAccess' });
+    expect(store.getState().user).toEqual(USER);
+    expect(await store.getState().signOut()).toBe('signedOut');
+    expect(session.signOuts).toBe(1);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves pending changes before signing out, clears the cache and reloads', async () => {
+    await openWith();
+    store.getState().deleteEvent(base.events[0]?.id ?? '');
+    store.getState().setYear(2031);
+    expect(await store.getState().signOut()).toBe('signedOut');
+    expect(storage.writes).toMatchObject({ save: 1, personal: 1 });
+    expect(onDisk().events).toHaveLength(base.events.length - 1);
+    expect(session.signOuts).toBe(1);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(await session.restore()).toBeNull();
+    storage.setOnline(false);
+    await expect(storage.load()).rejects.toMatchObject({ kind: 'denied' });
+  });
+
+  it('asks before losing changes that cannot be saved; discard signs out anyway', async () => {
+    await openWith();
+    store.getState().deleteEvent(base.events[0]?.id ?? '');
+    storage.failSaves('failed');
+    expect(await store.getState().signOut()).toBe('unsaved');
+    expect(session.signOuts).toBe(0);
+    expect(reload).not.toHaveBeenCalled();
+    expect(await store.getState().signOut({ discard: true })).toBe('signedOut');
+    expect(session.signOuts).toBe(1);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('offline (SPEC 4.6)', () => {
+  /** The connection drops: the server is unreachable and the browser says so. */
+  async function dropConnection() {
+    storage.setOnline(false);
+    browserOnline = false;
+    fireConnectivity(false);
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  /** The connection is back: the browser's `online` event. */
+  async function restoreConnection() {
+    storage.setOnline(true);
+    browserOnline = true;
+    fireConnectivity(true);
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  it('opens the cached data read-only when the server cannot be reached', async () => {
+    setup({ initial: base });
+    await storage.load();
+    storage.setOnline(false);
+    await store.getState().init();
+    expect(store.getState().phase.kind).toBe('ready');
+    expect(store.getState().offline).toBe(true);
+    expect(store.getState().data?.events).toEqual(base.events);
+    expect(() => store.getState().deleteEvent(base.events[0]?.id ?? '')).toThrow();
+    expect(canUndo(store.getState())).toBe(false);
+  });
+
+  it('goes offline when a save fails for lack of a connection, and saves once it is back', async () => {
+    await openWith();
+    store.getState().deleteEvent(base.events[0]?.id ?? '');
+    storage.setOnline(false);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(store.getState().offline).toBe(true);
+    // Offline is not a save error: no error banner, the change is pending.
+    expect(store.getState().saveError).toBeNull();
+    expect(hasUnsavedChanges(store.getState())).toBe(true);
+    // The year still changes; it is written when the connection is back.
+    store.getState().setYear(2033);
+    await vi.advanceTimersByTimeAsync(RECHECK_INTERVAL_MS);
+    expect(store.getState().offline).toBe(true);
+    storage.setOnline(true);
+    await vi.advanceTimersByTimeAsync(RECHECK_INTERVAL_MS);
+    expect(store.getState().offline).toBe(false);
+    expect(hasUnsavedChanges(store.getState())).toBe(false);
+    expect(onDisk().events).toHaveLength(base.events.length - 1);
+    expect(onDisk().settings.lastYear).toBe(2033);
+  });
+
+  it('back online after another user saved meanwhile: the conflict dialog', async () => {
+    await openWith();
+    store.getState().deleteEvent(base.events[0]?.id ?? '');
+    storage.setOnline(false);
+    await vi.advanceTimersByTimeAsync(800);
+    storage.externalSave();
+    storage.setOnline(true);
+    await vi.advanceTimersByTimeAsync(RECHECK_INTERVAL_MS);
+    expect(store.getState().offline).toBe(false);
+    expect(store.getState().saveError).toBe('conflict');
+  });
+
+  it('back online without changes: reads the data again, keeping year and format', async () => {
+    await openWith();
+    store.getState().setFormat('h2');
+    store.getState().deleteEvent(base.events[1]?.id ?? '');
+    await vi.advanceTimersByTimeAsync(800);
+    await dropConnection();
+    expect(store.getState().offline).toBe(true);
+    storage.externalSave((d) => ({ ...d, events: [] }));
+    await restoreConnection();
+    expect(store.getState().offline).toBe(false);
+    expect(store.getState().data?.events).toEqual([]);
+    expect(store.getState().format).toBe('h2');
+    // Undo would bring back data older than the other user's save.
+    expect(canUndo(store.getState())).toBe(false);
+  });
+
+  it('is online again only after a read from the server succeeds', async () => {
+    await openWith();
+    await dropConnection();
+    expect(store.getState().offline).toBe(true);
+    // The browser reports a network, but the server cannot be reached yet.
+    browserOnline = true;
+    fireConnectivity(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().offline).toBe(true);
+    storage.setOnline(true);
+    await vi.advanceTimersByTimeAsync(RECHECK_INTERVAL_MS);
+    expect(store.getState().offline).toBe(false);
+  });
+
+  it('personal settings work offline and are written later; shared ones are refused', async () => {
+    await openWith();
+    await dropConnection();
+    store.getState().setLayers({ directionIds: [null], groupIds: [], cities: [] });
+    store.getState().updatePreferences({ selectionMode: 'drag', weekendTint: 'pink' });
+    expect(store.getState().data?.settings).toMatchObject({
+      selectionMode: 'drag',
+      weekendTint: base.settings.weekendTint,
+    });
+    await vi.advanceTimersByTimeAsync(800);
+    expect(storage.writes.personal).toBe(0);
+    await restoreConnection();
+    expect(storage.writes.personal).toBe(1);
+    expect(onDisk().settings.selectionMode).toBe('drag');
+  });
+
+  it('ignores connectivity events outside the main screen', async () => {
+    await setup({ initial: base, signedOut: true }).init();
+    fireConnectivity(false);
+    expect(store.getState().offline).toBe(false);
+  });
+});
+
+describe('invalid data: «Загрузить из файла» (SPEC 4.4)', () => {
+  function openInvalid() {
+    const valid = createMemoryStorage({ uid: UID, initial: base }).documents();
+    return setup({ documents: { ...valid, main: { ...valid.main, events: 'broken' } } }).init();
+  }
+
+  it('downloads the stored documents, then writes the file over them', async () => {
+    await openInvalid();
+    const imported = { ...base, events: [], settings: { ...base.settings, lastYear: 2035 } };
+    await store.getState().replaceInvalidData(imported);
+    expect(downloads).toHaveLength(1);
+    expect(downloads[0]?.fileName).toBe('kalendar-data_invalid_2027-03-14_10-00-00.json');
+    expect(JSON.parse(downloads[0]?.text ?? '')).toMatchObject({ main: { events: 'broken' } });
+    expect(store.getState().phase.kind).toBe('ready');
+    expect(store.getState().year).toBe(2035);
+    expect(onDisk().events).toEqual([]);
+    expect(onDisk().settings.lastYear).toBe(2035);
+    expect(hasUnsavedChanges(store.getState())).toBe(false);
+  });
+
+  it('changes nothing when the download fails', async () => {
+    await openInvalid();
+    failDownload = true;
+    await expect(store.getState().replaceInvalidData(base)).rejects.toThrow('Download blocked');
+    expect(store.getState().phase.kind).toBe('invalid');
+    expect(storage.writes.save).toBe(0);
+  });
+
+  it('stays on the invalid-data screen when the write fails', async () => {
+    await openInvalid();
+    storage.failSaves('failed');
+    await expect(store.getState().replaceInvalidData(base)).rejects.toMatchObject({
+      kind: 'failed',
+    });
+    expect(store.getState().phase.kind).toBe('invalid');
   });
 });
 
@@ -315,7 +631,7 @@ describe('autosave', () => {
 
   it('retries a failed personal write on the next change', async () => {
     await openWith();
-    storage.failPersonal('offline');
+    storage.failPersonal('failed');
     store.getState().setYear(2028);
     await vi.advanceTimersByTimeAsync(800);
     expect(store.getState().personalSaveFailed).toBe(true);

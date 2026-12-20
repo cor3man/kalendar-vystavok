@@ -2,23 +2,24 @@ import { useRef, useState } from 'react';
 import { formatVersion } from '../../appInfo.ts';
 import type { DataFile } from '../../domain/types.ts';
 import { ru } from '../../i18n/ru.ts';
+import { isWritable } from '../../state/store.ts';
 import { useCalendarStore, useStoreApi } from '../../state/storeContext.ts';
 import { appVersion } from '../../version.ts';
 import controls from '../common/controls.module.css';
 import { Dialog } from '../common/Dialog.tsx';
 import { downloadJson } from '../common/download.ts';
 import { formatDateTime } from '../common/formatTime.ts';
+import { SignOutButton } from '../login/SignOutButton.tsx';
 import styles from './DataDialog.module.css';
 import { ImportDialog } from './ImportDialog.tsx';
 
-/**
- * SPEC 5.1 "Data": last save, export / import (4.7), version. The signed-in e-mail and «Выйти»
- * come with the login (M11, M12).
- */
+/** SPEC 5.1 "Data": signed-in e-mail and «Выйти» (5.13), last save, export / import (4.7), version. */
 export function DataDialog({ onClose }: { onClose: () => void }) {
   const store = useStoreApi();
   const lastSavedAt = useCalendarStore((s) => s.lastSavedAt);
-  const readOnly = useCalendarStore((s) => s.readOnly !== null);
+  // Import changes the data: not while read-only or offline (SPEC 4.4, 4.6).
+  const readOnly = useCalendarStore((s) => !isWritable(s));
+  const email = useCalendarStore((s) => s.user?.email ?? null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [importing, setImporting] = useState<DataFile | null>(null);
@@ -58,6 +59,12 @@ export function DataDialog({ onClose }: { onClose: () => void }) {
       }
     >
       <dl className={styles.facts}>
+        {email !== null && (
+          <>
+            <dt>{ru.account.signedInAs}</dt>
+            <dd data-testid="signed-in-email">{email}</dd>
+          </>
+        )}
         <dt>{ru.data.lastSave}</dt>
         <dd>{lastSavedAt === null ? ru.data.never : formatDateTime(lastSavedAt)}</dd>
         <dt>{ru.data.version}</dt>
@@ -97,6 +104,10 @@ export function DataDialog({ onClose }: { onClose: () => void }) {
           {message}
         </p>
       )}
+
+      <div className={controls.row}>
+        <SignOutButton />
+      </div>
 
       {importing !== null && (
         <ImportDialog

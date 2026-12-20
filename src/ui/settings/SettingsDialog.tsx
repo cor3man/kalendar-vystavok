@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { COLOR_GRID } from '../../domain/colorGrid.ts';
 import type { WeekendTint } from '../../domain/types.ts';
 import { ru } from '../../i18n/ru.ts';
+import { isWritable } from '../../state/store.ts';
 import { useCalendarStore, useStoreApi } from '../../state/storeContext.ts';
 import controls from '../common/controls.module.css';
 import { Dialog } from '../common/Dialog.tsx';
@@ -25,10 +26,14 @@ function tintChoice(tint: WeekendTint): TintChoice {
   return 'custom';
 }
 
-/** «Настройки» (SPEC 5.10): every change applies at once and is saved; none is an undo step. */
+/**
+ * «Настройки» (SPEC 5.10): every change applies at once and is saved; none is an undo step. Offline
+ * (SPEC 4.6) the shared settings, which change the printout, are disabled; the personal ones work.
+ */
 export function SettingsDialog({ onClose }: SettingsDialogProps) {
   const store = useStoreApi();
   const settings = useCalendarStore((s) => s.data?.settings);
+  const sharedLocked = useCalendarStore((s) => !isWritable(s));
   // The last custom tint of this session, so switching to grey and back keeps it.
   const [lastCustom, setLastCustom] = useState<string | null>(() => {
     const tint = store.getState().data?.settings.weekendTint;
@@ -71,6 +76,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
         <RadioField<TintChoice>
           legend={ru.settings.weekendTint}
           value={choice}
+          disabled={sharedLocked}
           options={[
             { value: 'grey', label: ru.settings.tintGrey },
             { value: 'pink', label: ru.settings.tintPink },
@@ -80,7 +86,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
             update({ weekendTint: next === 'custom' ? (lastCustom ?? DEFAULT_CUSTOM_TINT) : next });
           }}
         />
-        {choice === 'custom' && (
+        {choice === 'custom' && !sharedLocked && (
           <div className={styles.custom}>
             <ColorPicker
               label={ru.settings.customTint}
@@ -96,6 +102,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
           <input
             type="checkbox"
             checked={settings.heldMark === 'show'}
+            disabled={sharedLocked}
             onChange={(e) => {
               update({ heldMark: e.currentTarget.checked ? 'show' : 'none' });
             }}

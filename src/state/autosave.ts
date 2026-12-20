@@ -41,6 +41,11 @@ export interface AutosaveDeps {
   clock: Clock;
   appVersion: string;
   delayMs?: number;
+  /**
+   * A write failed because Firestore cannot be reached (SPEC 4.6): the change stays pending, no
+   * save error is shown, and the app goes offline until the connection is back.
+   */
+  onOffline?: () => void;
 }
 
 export interface Autosave {
@@ -58,6 +63,10 @@ export interface Autosave {
 /** Stamps the save time and the app version (SPEC 4.1). */
 export function stampForSave(data: DataFile, nowMs: number, appVersion: string): DataFile {
   return { ...data, savedAt: new Date(nowMs).toISOString(), appVersion };
+}
+
+function isOffline(error: unknown): boolean {
+  return error instanceof StorageError && error.kind === 'offline';
 }
 
 function saveErrorOf(error: unknown): SaveError {
@@ -145,6 +154,10 @@ export function createAutosave(deps: AutosaveDeps): Autosave {
         set({ savedRevision: revision, saveError: null, lastSavedAt: storage.info().lastSavedAt });
         return true;
       } catch (error: unknown) {
+        if (isOffline(error)) {
+          deps.onOffline?.();
+          return false;
+        }
         const saveError = saveErrorOf(error);
         if (saveError !== 'conflict') console.error('Autosave failed', error);
         set({ saveError });
@@ -173,6 +186,10 @@ export function createAutosave(deps: AutosaveDeps): Autosave {
         set({ savedPersonalRevision: revision, personalSaveFailed: false });
         return true;
       } catch (error: unknown) {
+        if (isOffline(error)) {
+          deps.onOffline?.();
+          return false;
+        }
         console.error('Saving the personal settings failed', error);
         set({ personalSaveFailed: true });
         return false;

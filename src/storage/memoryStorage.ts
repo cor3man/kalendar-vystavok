@@ -89,6 +89,10 @@ export interface MemoryStorage extends Storage {
   setOnline(online: boolean): void;
   /** Forgets the local cache, as signing out does (SPEC 4.6). */
   clearCache(): void;
+  /** The signed-in user (the memory session sets it); null: nobody. */
+  setUid(uid: string | null): void;
+  /** Simulates the security rules denying the signed-in account (SPEC 4.8). */
+  setDenied(denied: boolean): void;
   /** Successful writes so far. */
   readonly writes: Readonly<WriteCounts>;
 }
@@ -142,7 +146,8 @@ function isDocuments(value: unknown): value is MemoryDocuments {
 }
 
 export function createMemoryStorage(options: MemoryStorageOptions = {}): MemoryStorage {
-  const uid = options.uid === undefined ? 'test-user' : options.uid;
+  let uid = options.uid === undefined ? 'test-user' : options.uid;
+  let denied = false;
   const currentYear = options.currentYear ?? (() => new Date().getFullYear());
   const { persistence } = options;
 
@@ -203,6 +208,7 @@ export function createMemoryStorage(options: MemoryStorageOptions = {}): MemoryS
 
   function requireUid(): string {
     if (uid === null) throw new StorageError('denied', 'Not signed in');
+    if (denied) throw new StorageError('denied', 'Simulated: not on the allowlist');
     return uid;
   }
 
@@ -348,6 +354,12 @@ export function createMemoryStorage(options: MemoryStorageOptions = {}): MemoryS
     },
     setOnline(value) {
       online = value;
+    },
+    setUid(next) {
+      uid = next;
+    },
+    setDenied(next) {
+      denied = next;
     },
     clearCache() {
       cache = null;
