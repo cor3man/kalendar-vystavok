@@ -387,6 +387,8 @@ describe('login and sign-out (SPEC 5.13)', () => {
     expect(await store.getState().signOut({ discard: true })).toBe('signedOut');
     expect(session.signOuts).toBe(1);
     expect(reload).toHaveBeenCalledTimes(1);
+    // The reload must not trigger the "unsaved changes" warning of the page (SPEC 4.3).
+    expect(hasUnsavedChanges(store.getState())).toBe(false);
   });
 });
 

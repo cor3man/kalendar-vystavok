@@ -461,6 +461,9 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
       } catch (error: unknown) {
         console.error('Signing out failed', error);
       }
+      // Off the main screen: discarded changes no longer count, so the reload is not held up by
+      // the page's "unsaved changes" warning.
+      set({ phase: { kind: 'loading' }, data: null });
       reload();
       return 'signedOut';
     }
