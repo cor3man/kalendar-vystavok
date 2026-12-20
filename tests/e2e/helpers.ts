@@ -30,6 +30,8 @@ export interface MemoryFlags {
   stall?: 'app' | 'session' | 'seed' | 'load';
   /** Loading the app's code fails. */
   failApp?: boolean;
+  /** Another tab holds the local cache: «Выйти» cannot clear it. */
+  signOutCacheBusy?: boolean;
 }
 
 /**

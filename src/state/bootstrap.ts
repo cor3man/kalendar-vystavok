@@ -12,11 +12,18 @@ import { appVersion } from '../version.ts';
 import { systemClock, todayISO } from './clock.ts';
 import { createIdGenerator } from './ids.ts';
 import { createLazyBackend, type Backend, type LazyBackend } from './lazyBackend.ts';
-import { createCalendarStore, hasUnsavedChanges, type CalendarStore } from './store.ts';
+import {
+  createCalendarStore,
+  hasUnsavedChanges,
+  toLoginNotice,
+  type CalendarStore,
+} from './store.ts';
 
 /** sessionStorage keys of the e2e memory backend: survive a reload, not a new tab. */
 const MEMORY_KEY = 'kalendar-test-memory';
 const SESSION_KEY = 'kalendar-test-session';
+/** sessionStorage key of the login notice (SPEC 4.6, 5.13): survives the sign-out reload. */
+const LOGIN_NOTICE_KEY = 'kalendar-login-notice';
 
 function currentYear(): number {
   return Number(todayISO(new Date(systemClock.now())).slice(0, 4));
@@ -72,6 +79,7 @@ function createMemoryBackend(win: Window, flags: KalendarTestFlags): Backend {
     storage: memory,
     user: flags.signedOut === true ? null : MEMORY_USER,
     notMember: flags.notMember === true,
+    cacheBusy: flags.signOutCacheBusy === true,
     win,
     persistence: {
       read: () => win.sessionStorage.getItem(SESSION_KEY),
@@ -94,6 +102,7 @@ function createMemoryBackend(win: Window, flags: KalendarTestFlags): Backend {
       restore: stall === 'session' ? stallOnce(restore) : restore,
       signIn: () => session.signIn(),
       signOut: () => session.signOut(),
+      onSignedOut: (listener) => session.onSignedOut(listener),
       onConnectivity: (listener) => session.onConnectivity(listener),
     },
     storage: {
@@ -141,6 +150,16 @@ export function createAppStore(win: Window = window): CalendarStore {
     prepare: backend.prepare,
     reload: () => {
       win.location.reload();
+    },
+    loginNotice: {
+      save: (notice) => {
+        win.sessionStorage.setItem(LOGIN_NOTICE_KEY, notice);
+      },
+      take: () => {
+        const kept = win.sessionStorage.getItem(LOGIN_NOTICE_KEY);
+        win.sessionStorage.removeItem(LOGIN_NOTICE_KEY);
+        return toLoginNotice(kept);
+      },
     },
     isBrowserOnline: () => win.navigator.onLine,
     clock: systemClock,

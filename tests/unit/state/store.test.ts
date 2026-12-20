@@ -12,6 +12,7 @@ import {
   createCalendarStore,
   hasUnsavedChanges,
   type CalendarStore,
+  type LoginNotice,
 } from '../../../src/state/store.ts';
 import { reassemble } from '../../../src/storage/firestoreMapping.ts';
 import {
@@ -45,6 +46,8 @@ let seedRequests: unknown[];
 let downloads: { fileName: string; text: string }[];
 let failDownload = false;
 let idCounter = 0;
+/** The login notice kept across the reload (sessionStorage in the app). */
+let notice: LoginNotice | null = null;
 
 interface SetupOptions {
   /** Existing data with this user's personal settings. */
@@ -56,6 +59,10 @@ interface SetupOptions {
   signedOut?: boolean;
   /** The signed-in account is not on the allowlist. */
   notMember?: boolean;
+  /** Another tab holds the local cache: signing out cannot clear it (SPEC 4.6). */
+  cacheBusy?: boolean;
+  /** A login notice kept from before the reload. */
+  noticePending?: LoginNotice | null;
   prepare?: () => Promise<void>;
 }
 
@@ -65,6 +72,8 @@ function setup({
   newer = false,
   signedOut = false,
   notMember = false,
+  cacheBusy = false,
+  noticePending = null,
   prepare,
 }: SetupOptions = {}) {
   const clock = { now: () => Date.now() };
@@ -85,6 +94,7 @@ function setup({
     account: USER,
     user: signedOut ? null : USER,
     notMember,
+    cacheBusy,
     win: {
       addEventListener: (type, listener) => {
         connectivityListeners[type === 'online' ? 1 : 0]?.push(listener);
@@ -99,10 +109,21 @@ function setup({
   downloads = [];
   failDownload = false;
   idCounter = 0;
+  notice = noticePending;
   store = createCalendarStore({
     storage,
     session,
     reload,
+    loginNotice: {
+      save: (kind) => {
+        notice = kind;
+      },
+      take: () => {
+        const kept = notice;
+        notice = null;
+        return kept;
+      },
+    },
     isBrowserOnline: () => browserOnline,
     ...(prepare === undefined ? {} : { prepare }),
     clock,
@@ -389,6 +410,56 @@ describe('login and sign-out (SPEC 5.13)', () => {
     expect(reload).toHaveBeenCalledTimes(1);
     // The reload must not trigger the "unsaved changes" warning of the page (SPEC 4.3).
     expect(hasUnsavedChanges(store.getState())).toBe(false);
+  });
+
+  it('keeps no notice when the local cache was cleared', async () => {
+    await openWith();
+    expect(await store.getState().signOut()).toBe('signedOut');
+    expect(notice).toBeNull();
+  });
+
+  it('keeps a notice for the login screen when the cache could not be cleared (SPEC 4.6)', async () => {
+    await setup({ initial: base, cacheBusy: true }).init();
+    expect(await store.getState().signOut()).toBe('signedOut');
+    expect(notice).toBe('cacheKept');
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the kept notice after the reload until the next sign-in', async () => {
+    await setup({ initial: base, signedOut: true, noticePending: 'cacheKept' }).init();
+    expect(store.getState().phase.kind).toBe('login');
+    expect(store.getState().loginNotice).toBe('cacheKept');
+    // Taken once: a later reload does not show it again.
+    expect(notice).toBeNull();
+    await store.getState().signIn();
+    expect(store.getState().phase.kind).toBe('ready');
+    expect(store.getState().loginNotice).toBeNull();
+  });
+
+  it('follows a sign-out in another tab to the login screen (SPEC 5.13)', async () => {
+    await openWith();
+    store.getState().deleteEvent(base.events[0]?.id ?? '');
+    session.signOutElsewhere();
+    await vi.waitFor(() => {
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+    expect(notice).toBe('otherTab');
+    // Unsaved changes are dropped (SPEC 4.6): the reload must not warn about them.
+    expect(hasUnsavedChanges(store.getState())).toBe(false);
+    expect(store.getState().phase.kind).toBe('loading');
+  });
+
+  it('ignores its own sign-out and the sign-out event on the login screen', async () => {
+    await openWith();
+    expect(await store.getState().signOut()).toBe('signedOut');
+    session.signOutElsewhere();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(notice).toBeNull();
+
+    await setup({ initial: base, signedOut: true }).init();
+    session.signOutElsewhere();
+    expect(reload).not.toHaveBeenCalled();
+    expect(store.getState().phase.kind).toBe('login');
   });
 });
 

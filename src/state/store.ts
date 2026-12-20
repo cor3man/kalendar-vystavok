@@ -107,6 +107,11 @@ export interface CalendarState {
   /** The signed-in account; null on the login screen and before the session is restored. */
   user: SignedInUser | null;
   /**
+   * Why the login screen shows a notice, until the next sign-in: the last «Выйти» could not
+   * clear the local cache (SPEC 4.6), or this tab followed «Выйти» in another tab (5.13).
+   */
+  loginNotice: LoginNotice | null;
+  /**
    * No connection to Firestore (SPEC 4.6): the data is read-only, personal settings still work and
    * are written when the connection is back.
    */
@@ -216,6 +221,14 @@ export interface SeedRequest {
   savedAt: string;
 }
 
+/** A notice on the login screen after a sign-out (SPEC 4.6, 5.13). */
+export type LoginNotice = 'cacheKept' | 'otherTab';
+
+/** A stored notice, or null for anything else. */
+export function toLoginNotice(value: string | null): LoginNotice | null {
+  return value === 'cacheKept' || value === 'otherTab' ? value : null;
+}
+
 export interface StoreDeps {
   storage: Storage;
   session: Session;
@@ -223,6 +236,11 @@ export interface StoreDeps {
   prepare?: () => Promise<void>;
   /** Reloads the page: after signing out, and «Повторить» when the app's code did not load. */
   reload?: () => void;
+  /**
+   * Keeps the login screen's notice across the sign-out reload (SPEC 4.6, 5.13): `save` before
+   * the reload, `take` once at start (returns and forgets it).
+   */
+  loginNotice?: { save: (notice: LoginNotice) => void; take: () => LoginNotice | null };
   /** Timers for the start-up timeouts and the connection checks; default the global ones. */
   timers?: Timers;
   /** `navigator.onLine`; default always true. */
@@ -447,24 +465,49 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
       else goOffline();
     });
 
+    /** True from this window's own «Выйти» until the reload. */
+    let signingOut = false;
+
+    /** Stops autosave, the connection checks and a running start-up. */
+    function stop() {
+      attempts++;
+      autosave.dispose();
+      connectivity.dispose();
+    }
+
+    /** Reloads the page, which shows the login screen. */
+    function reloadToLogin() {
+      // Off the main screen: discarded changes no longer count, so the reload is not held up by
+      // the page's "unsaved changes" warning.
+      set({ phase: { kind: 'loading' }, data: null });
+      reload();
+    }
+
+    // «Выйти» in another tab ends this tab's session too (SPEC 5.13): this tab follows to the
+    // login screen; its unsaved changes are lost, as when signing out offline (4.6).
+    session.onSignedOut(() => {
+      if (signingOut || get().user === null || get().phase.kind === 'login') return;
+      signingOut = true;
+      stop();
+      deps.loginNotice?.save('otherTab');
+      reloadToLogin();
+    });
+
     /** «Выйти» (SPEC 5.13). */
     async function signOut(discard: boolean): Promise<'unsaved' | 'signedOut'> {
       if (!discard && get().phase.kind === 'ready') {
         await autosave.flush();
         if (hasUnsavedChanges(get())) return 'unsaved';
       }
-      attempts++;
-      autosave.dispose();
-      connectivity.dispose();
+      signingOut = true;
+      stop();
       try {
-        await session.signOut();
+        const { cacheCleared } = await session.signOut();
+        if (!cacheCleared) deps.loginNotice?.save('cacheKept');
       } catch (error: unknown) {
         console.error('Signing out failed', error);
       }
-      // Off the main screen: discarded changes no longer count, so the reload is not held up by
-      // the page's "unsaved changes" warning.
-      set({ phase: { kind: 'loading' }, data: null });
-      reload();
+      reloadToLogin();
       return 'signedOut';
     }
 
@@ -569,6 +612,8 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
     return {
       phase: { kind: 'loading' },
       user: null,
+      // Taken once, at start: a later reload no longer shows it.
+      loginNotice: deps.loginNotice?.take() ?? null,
       offline: false,
       data: null,
       year: MIN_YEAR,
@@ -609,6 +654,7 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
           set({ phase: { kind: 'login', signingIn: false, error: signInError } });
           return;
         }
+        set({ loginNotice: null });
         await start();
       },
 

@@ -10,6 +10,8 @@ export default tseslint.config(
     ignores: [
       'dist',
       'dist-emulator',
+      'dist-preview',
+      '.firebase',
       'coverage',
       'playwright-report',
       'test-results',

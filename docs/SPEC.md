@@ -91,7 +91,7 @@ All design questions are settled; the agent must not reopen them without asking.
 | 19 | UI framework | React |
 | 20 | Tests | Unit (Vitest) + end-to-end (Playwright). PDF snapshot tests postponed (backlog) |
 | 21 | Languages | Code, comments, docs: English. UI: Russian |
-| 22 | Hosting | GitHub Pages from a public GitHub repo, deployed by GitHub Actions on every push to `main`. No custom domain. Firebase Hosting is not used |
+| 22 | Hosting | GitHub Pages from a public GitHub repo, deployed by GitHub Actions on every push to `main`. No custom domain. Firebase Hosting is used only for a by-hand preview channel of `release/2.0` before the 2.0 release (6.4, approved M12); the app itself is never served from it. Every release is tagged `vX.Y.Z`; a manual workflow redeploys a tag to Pages (rollback, 6.4) |
 | 23 | Install / offline | Installable PWA; "new version available" prompt. v2.0: offline, the last loaded data is shown read-only; PDF, print and export work; editing is disabled until the connection is back (4.6) |
 | 24 | Versioning | Semantic version shown in the app; `CHANGELOG.md` kept by hand |
 | 25 | Settings | A «Настройки» dialog; settings are stored with the data (`DataFile.settings`, in the main document), not in the browser |
@@ -320,7 +320,7 @@ The one-tab Web Lock of 1.x is removed: several windows and users may have the d
 - While offline: a banner «Нет связи — изменения не сохраняются»; every data change is disabled as in read-only mode (editing, undo / redo, catalogue, holidays, settings, logo and data import). Year, format, the layer filter and the other personal settings still work and are written when the connection is back (4.3). PDF, print and export work.
 - Changes made before the connection was lost stay in memory and are saved when it is back (with the revision check, so they may lead to the conflict dialog). Back online without unsaved changes, the data is read again from the server.
 - Start-up offline: with a remembered session and cached data the app opens read-only with the banner; with no cached data the start-up error «Нет связи с сервером» offers «Повторить» (4.10).
-- Signing out (5.13) clears the local cache, so the next person on that PC cannot read the data offline.
+- Signing out (5.13) clears the local cache, so the next person on that PC cannot read the data offline. Other tabs of the app do not block this: Firestore's multi-tab cache closes their copies. If clearing fails anyway, the login screen says so until the next sign-in: «Вы вышли, но копию данных в этом браузере удалить не удалось. Закройте все вкладки и окна приложения, затем войдите и снова нажмите «Выйти».» (approved M12).
 
 ### 4.7 Export and import
 
@@ -344,7 +344,7 @@ The one-tab Web Lock of 1.x is removed: several windows and users may have the d
 ### 4.9 Off-site backups (v2.0)
 
 - The scheduled workflow lives in Aleks's private backup repo, not in this public repo: GitHub disables schedules in public repos after 60 days without activity. It runs weekly (Monday 03:00 UTC) and by hand.
-- It checks out this repo at the newest `v*` tag, installs it and runs `scripts/backupFirestore.ts` (Firebase Admin SDK). The script reads `data`, `countries`, `logos` and `users` (never `allowlist`) and writes one JSON file per collection plus the reassembled `kalendar-data_YYYY-MM-DD.json`, importable in the app (4.7). The workflow commits them to the backup repo with its own `GITHUB_TOKEN`; git history keeps every week.
+- It checks out this repo at the newest `v*` tag, installs it and runs `scripts/backupFirestore.ts` (Firebase Admin SDK). The script reads `data`, `countries`, `logos` and `users` (never `allowlist`) and writes one JSON file per collection plus the reassembled `kalendar-data_YYYY-MM-DD.json`, importable in the app (4.7); its personal settings are the defaults of 5.10. The collection files are written first, so data the app rejects is still kept; the script then fails. The workflow commits them to the backup repo with its own `GITHUB_TOKEN`; git history keeps every week.
 - The only secret is `FIREBASE_SERVICE_ACCOUNT` in the backup repo (key of a service account with read-only Firestore access, role Cloud Datastore Viewer). It never appears in this repo or the logs.
 - This repo holds the script (tested on the emulator, 7.2) and the workflow as a template, `docs/backup-workflow.yml`, with set-up steps in the README.
 - A failed run fails the workflow, so GitHub notifies Aleks.
@@ -519,6 +519,7 @@ A panel «Слои» opened from the toolbar (a popover, closed by Esc or a clic
 - Errors under the button: popup closed «Окно входа закрыто»; popup blocked «Браузер заблокировал окно входа — разрешите всплывающие окна»; no network «Нет связи с сервером»; anything else «Не удалось войти» with the technical details collapsed.
 - Signed in but not allowed (not on the allowlist, or the e-mail not verified): the screen «Нет доступа» shows the signed-in e-mail («Вы вошли как …») and «Выйти» (4.10).
 - «Выйти» in the Data dialog saves pending changes first. If they cannot be saved (offline, error), it asks «Несохранённые изменения будут потеряны. Выйти?». Signing out clears the local cache (4.6) and shows the login screen.
+- The session is shared by the tabs of a browser: after «Выйти» in one tab, every other open tab of the app goes to the login screen too, with «Вы вышли из календаря в другой вкладке» until the next sign-in. Its unsaved changes are lost, as when signing out offline (approved M12).
 
 ## 6. Architecture and tech stack
 
@@ -557,13 +558,16 @@ kalendar-vystavok/
   CLAUDE.md                 rules for the coding agent (Appendix D)
   CHANGELOG.md
   README.md                 dev setup, scripts, deploy, Firebase setup
-  firebase.json             emulators and rules (v2.0)
+  firebase.json             emulators, rules and the preview hosting (v2.0)
+  .java-version             minimum Java of the Firebase emulators, used by CI
   firestore.rules           security rules (4.8)
   .env.production           Firebase web config (not a secret)
   .env.emulator             demo project id and emulator hosts, for tests
   docs/
     SPEC.md                 this specification
     USER_GUIDE.ru.md        short guide for the secretary (Russian)
+    RELEASE_2.0.md          rules deploy, console checklist, preview, release day, rollback
+    ACCEPTANCE_2.0.ru.md    acceptance test of the preview for Vlad (Russian)
     reference/KALENDAR_2027.pdf
   public/                   icons, manifest assets
   src/
@@ -609,8 +613,10 @@ kalendar-vystavok/
     i18n/ru.ts              all UI strings
   scripts/
     backupFirestore.ts      backup script, run by the private repo's workflow (4.9)
+    stagePreview.ts         stages dist/ for the preview channel (6.4)
   .github/workflows/
     ci.yml
+    rollback.yml            redeploys a release tag to Pages, by hand (6.4)
   docs/backup-workflow.yml  template for the private backup repo (4.9)
   tests/
     unit/                   mirrors src/domain, src/layout, src/storage
@@ -675,7 +681,10 @@ interface Storage {
 interface Session {                             // Firebase Auth (4.8, 5.13)
   restore(): Promise<{ uid: string; email: string } | null>; // remembered session, or null
   signIn(): Promise<{ uid: string; email: string }>;          // Google popup; throws SignInError
-  signOut(): Promise<void>;                     // also clears the local cache (4.6)
+  signOut(): Promise<{ cacheCleared: boolean }>; // also clears the local cache (4.6); false: it
+                                                //   could not, the login screen says so
+  onSignedOut(listener: () => void): () => void; // the session ended elsewhere, e.g. «Выйти» in
+                                                //   another tab (5.13)
   onConnectivity(listener: (online: boolean) => void): () => void;
 }
 // Firestore and memory adapters share the contract; memoryStorage simulates other users'
@@ -693,6 +702,9 @@ The layout must be deterministic: the same input gives the same shapes, so it ca
 - The app version comes from `package.json` and is shown in the Data screen and the footer.
 - Dependabot for npm and GitHub Actions, weekly.
 - v2.0: the production build reads `.env.production`; the `emulator` build reads `.env.emulator` and refuses any project id not starting with `demo-`. Security rules are deployed by hand (`npm run deploy:rules`), not by CI. Off-site backup workflow: 4.9.
+- Java: the minimum version is stated once in the README and pinned in `.java-version`, which CI installs.
+- Releases: every release merged into `main` is tagged `vX.Y.Z`. Rollback: the manual workflow `rollback.yml` builds an existing release tag and deploys it to Pages without the tests (they ran at its release); then the release is reverted on `main` (`docs/RELEASE_2.0.md`).
+- Preview (2.0 only, approved M12): `npm run deploy:preview`, by hand from a clean `release/2.0`, deploys the production build under the same base path to the Firebase Hosting preview channel `preview` of the real project (30 days; its domain is an authorized domain of Firebase Auth while it exists). It is deleted after the release.
 
 ## 7. Quality
 
@@ -703,7 +715,7 @@ The app must never lose data, must print exactly what the preview shows, and mus
 | Area | Requirement |
 | --- | --- |
 | Data safety | No data loss on crash, closed tab, failed write or lost connection (4.3, 4.6); concurrent saves never overwrite silently (4.3); every destructive action undoable; weekly off-site backup (4.9) |
-| Privacy | Network requests only to the app host (GitHub Pages) and the project's Firebase endpoints (Auth, Firestore); no analytics, no external fonts or CDNs at runtime. Data only in the Firebase project (`europe-central2`), readable by allowlisted accounts only (4.8) |
+| Privacy | Network requests only to the app host (GitHub Pages; before the 2.0 release also the preview channel, 6.4) and the project's Firebase endpoints (Auth, Firestore); no analytics, no external fonts or CDNs at runtime. Data only in the Firebase project (`europe-central2`), readable by allowlisted accounts only (4.8) |
 | Offline | After the first visit and sign-in, the app opens with no network and shows the last loaded data read-only; PDF, print and export work (4.6) |
 | Browsers | Current Chrome and Edge on Windows 10/11 (last 2 major versions) |
 | Performance | Layout + preview of a year with 200 events < 200 ms; PDF export < 3 s; app start (session restore and load included) < 3 s on a typical office PC and connection |
@@ -743,7 +755,7 @@ The app must never lose data, must print exactly what the preview shows, and mus
 - Add an exhibition with a logo and a country with a flag (file upload).
 - Each format renders; "Скачать PDF" downloads a file whose page size matches 3.1 and whose text includes the event names (checked with a PDF parser, not pixels).
 - v2.0 storage: sign in, autosave, reload keeps the data; first sign-in on an empty database seeds once; a second user sees the first user's saved changes after a reload; conflict → reload / overwrite; invalid data → «Загрузить из файла»; export, and import with the automatic download first; a 1.x export imports and prints as before.
-- v2.0 login: Google popup sign-in; closed popup; a non-allowlisted account sees «Нет доступа» with its e-mail and «Выйти»; two users keep their own year, format and filter without conflicts; sign out clears the cache and shows the login screen.
+- v2.0 login: Google popup sign-in; closed popup; a non-allowlisted account sees «Нет доступа» with its e-mail and «Выйти»; two users keep their own year, format and filter without conflicts; sign out clears the cache and shows the login screen; with two tabs open, «Выйти» in one clears the cache and sends the other to the login screen with its notice; a cache that cannot be cleared shows its notice (memory flag).
 - v2.0 offline: after loading, network off → banner, editing disabled, PDF works; network back → pending changes saved; start-up offline → cached data read-only; start-up offline with no cache → error with «Повторить».
 - v2.0 start-up: each step failing or timing out ends on the error screen with a way out, never on «Загрузка…».
 - PWA: after the first load, reload with network off still opens the app (M5).
@@ -751,7 +763,7 @@ The app must never lose data, must print exactly what the preview shows, and mus
 - M7: add directions and groups, assign them in the exhibition form, filter with «Слои»; the preview, list, warnings and PDF (subtitle text) follow the filter; the filter survives a reload; «Показать все».
 - M8: import a ZIP of logos, check the report, apply, undo in one step; cancel changes nothing; unreadable and too large archives; CP866 names; an SVG with scripts (ZIP and single upload) never runs.
 
-**Manual checks before each release:** print one A3 and one A4 page on the office printer; open the app and sign in on the secretary's PC (from 2.0 also on Vlad's).
+**Manual checks before each release:** print one A3 and one A4 page on the office printer; open the app and sign in on the secretary's PC (from 2.0 also on Vlad's). For 2.0 also Vlad's acceptance test on the preview (`docs/ACCEPTANCE_2.0.ru.md`).
 
 **Postponed:** visual snapshot tests of the PDF (Appendix E).
 
@@ -852,7 +864,10 @@ The agent builds the app in milestones, in order (M0–M5 up to 1.0, M6–M8 for
 
 - [ ] Data dialog per 5.1; `docs/USER_GUIDE.ru.md` (sign-in, offline, export / import, moving from 1.x); README (Firebase setup, allowlist, rules deploy, emulators, backup repo set-up).
 - [ ] Backup script and `docs/backup-workflow.yml` (4.9); script tested on the emulator; the workflow installed in the private repo and run once by hand.
-- [ ] Cutover: the secretary exports from 1.x; Aleks deploys the rules, fills the allowlist, adds the Pages host to the authorized domains; `release/2.0` merged into `main`; first sign-in seeds; the 1.x export is imported.
+- [ ] Rollback first: tag `v1.4.0`; the `rollback.yml` workflow on `main`, tested once with `v1.4.0` (a no-op while 1.4.0 is live).
+- [ ] Rules deployed by hand and the console checklist done (`docs/RELEASE_2.0.md`); preview of `release/2.0` on the Firebase Hosting channel (version `2.0.0-rc.1`); Vlad's acceptance test passed (`docs/ACCEPTANCE_2.0.ru.md`).
+- [ ] Sign-out: the notice when the cache cannot be cleared; other tabs follow a sign-out (4.6, 5.13).
+- [ ] Cutover by the release-day runbook (`docs/RELEASE_2.0.md`): the secretary exports from 1.x; Aleks adds the Pages host to the authorized domains; `release/2.0` merged into `main`; tag `v2.0.0`; the 1.x export is imported; the preview channel is deleted.
 - [ ] Version 2.0.0 tagged and deployed; the secretary and Vlad sign in on their PCs; A3 and A4 pages printed as before.
 
 ### Definition of done (every milestone)

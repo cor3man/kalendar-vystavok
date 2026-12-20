@@ -63,12 +63,36 @@ describe('memory session', () => {
     expect(await session.signIn()).toEqual(MEMORY_USER);
     expect(await session.restore()).toEqual(MEMORY_USER);
     await storage.load();
-    await session.signOut();
+    expect(await session.signOut()).toEqual({ cacheCleared: true });
     expect(session.signOuts).toBe(1);
     expect(await session.restore()).toBeNull();
     await session.signIn();
     storage.setOnline(false);
     await expect(storage.load()).rejects.toMatchObject({ kind: 'offline' });
+  });
+
+  it('keeps the local cache when another tab holds it (SPEC 4.6)', async () => {
+    const storage = createMemoryStorage({ initial: base });
+    const session = createMemorySession({ storage, cacheBusy: true });
+    await storage.load();
+    expect(await session.signOut()).toEqual({ cacheCleared: false });
+    expect(await session.restore()).toBeNull();
+    // Signed out, but the cached data is still readable offline.
+    await session.signIn();
+    storage.setOnline(false);
+    expect((await storage.load()).fromCache).toBe(true);
+  });
+
+  it('reports a sign-out in another tab to its listeners', () => {
+    const storage = createMemoryStorage({ initial: base });
+    const session = createMemorySession({ storage });
+    const listener = vi.fn();
+    const removed = vi.fn();
+    session.onSignedOut(listener);
+    session.onSignedOut(removed)();
+    session.signOutElsewhere();
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(removed).not.toHaveBeenCalled();
   });
 
   it('simulates failed sign-ins and accounts that are not allowed', async () => {

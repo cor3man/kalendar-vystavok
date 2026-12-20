@@ -1,15 +1,19 @@
 # Kalendar vystavok
 
 Static web app for keeping a company's exhibition calendar and printing it as an A3 / A4 PDF.
-All data stays in a local folder on the user's computer. The full specification is in
-[docs/SPEC.md](docs/SPEC.md); the rules for the coding agent are in [CLAUDE.md](CLAUDE.md).
+Since v2.0 the data lives in one Firebase project (Cloud Firestore), shared by up to three
+allowlisted Google accounts; without a connection the last loaded data stays readable. The full
+specification is in [docs/SPEC.md](docs/SPEC.md); the rules for the coding agent are in
+[CLAUDE.md](CLAUDE.md). Release 2.0 (preview, cutover, rollback): [docs/RELEASE_2.0.md](docs/RELEASE_2.0.md).
 
 Live build: <https://cor3man.github.io/kalendar-vystavok/>
 
 ## Development setup
 
-Requirements: Node.js 26 LTS (see `.nvmrc`), npm, and Java 25 or newer for the Firebase
-Emulator Suite (`npm run test:firebase`, part of `npm run check`, and `npm run test:e2e`).
+Requirements: Node.js 26 LTS (see `.nvmrc`), npm, and **Java 25 or newer** for the Firebase
+Emulator Suite (`npm run test:firebase`, part of `npm run check`, and `npm run test:e2e`). 25 is
+the minimum of firebase-tools 16; it is pinned in `.java-version`, which CI installs, so change it
+there and here together.
 
 ```sh
 npm ci
@@ -19,22 +23,24 @@ npm run dev                       # http://localhost:5173/kalendar-vystavok/
 
 ## Scripts
 
-| Script                  | What it does                                          |
-| ----------------------- | ----------------------------------------------------- |
-| `npm run dev`           | Vite dev server                                       |
-| `npm run build`         | Typecheck and production build into `dist/`           |
-| `npm run preview`       | Serve `dist/` on port 4173                            |
-| `npm test`              | Unit tests (Vitest), `tests/unit/`                    |
-| `npm run test:firebase` | Emulator tests (`tests/firebase/`, demo project)      |
-| `npm run test:e2e`      | E2E tests (Playwright, Chromium) inside the emulators |
-| `npm run lint`          | ESLint                                                |
-| `npm run typecheck`     | TypeScript, no emit                                   |
-| `npm run format`        | Prettier, write                                       |
-| `npm run format:check`  | Prettier, check only (used in CI)                     |
-| `npm run check`         | lint, format check, typecheck, unit, emulator tests   |
-| `npm run emulators`     | Start the Auth and Firestore emulators (demo project) |
-| `npm run deploy:rules`  | Deploy `firestore.rules` to the real project (Aleks)  |
-| `npm run icons`         | Regenerate the app icons from `public/icon.svg`       |
+| Script                   | What it does                                           |
+| ------------------------ | ------------------------------------------------------ |
+| `npm run dev`            | Vite dev server                                        |
+| `npm run build`          | Typecheck and production build into `dist/`            |
+| `npm run preview`        | Serve `dist/` on port 4173                             |
+| `npm test`               | Unit tests (Vitest), `tests/unit/`                     |
+| `npm run test:firebase`  | Emulator tests (`tests/firebase/`, demo project)       |
+| `npm run test:e2e`       | E2E tests (Playwright, Chromium) inside the emulators  |
+| `npm run lint`           | ESLint                                                 |
+| `npm run typecheck`      | TypeScript, no emit                                    |
+| `npm run format`         | Prettier, write                                        |
+| `npm run format:check`   | Prettier, check only (used in CI)                      |
+| `npm run check`          | lint, format check, typecheck, unit, emulator tests    |
+| `npm run emulators`      | Start the Auth and Firestore emulators (demo project)  |
+| `npm run deploy:rules`   | Deploy `firestore.rules` to the real project (Aleks)   |
+| `npm run build:preview`  | Build and stage `dist-preview/` for the preview        |
+| `npm run deploy:preview` | Deploy the preview channel of the real project (Aleks) |
+| `npm run icons`          | Regenerate the app icons from `public/icon.svg`        |
 
 Before every commit: `npm run check` must pass (it stops at the first failing step). Do not pipe
 it through `tail` or similar without `set -o pipefail`, or a failure is hidden.
@@ -56,10 +62,45 @@ Since v2.0 the data lives in Cloud Firestore and users sign in with Google (SPEC
   and their own `users/{uid}`; everything else, the allowlist included, is denied. Tests:
   `tests/firebase/rules.test.ts`.
 - **Deploying the rules** (by hand, never from CI): `npx firebase login`, then
-  `npm run deploy:rules`.
-- **Console set-up (once):** Authentication → Sign-in method: Google on, Email/Password off;
-  Authentication → Settings → Authorized domains: add `cor3man.github.io`; Firestore →
-  create `allowlist/<e-mail in lower case>` documents (no fields) for each user.
+  `npm run deploy:rules`; check it in the console (docs/RELEASE_2.0.md, section 1).
+- **Console set-up (once):** the checklist in docs/RELEASE_2.0.md, section 2: Google on,
+  Email/Password off, Authorized domains (`cor3man.github.io`, and the preview domain while it
+  exists), `allowlist/<e-mail in lower case>` documents (no fields) for each user.
+- **Allowlist.** Adding a user: Firestore → `allowlist` → Add document, ID = the Google e-mail in
+  lower case, no fields. Removing: delete the document; that account then sees «Нет доступа». The
+  addresses are never in this repo.
+- **Emulators.** `npm run emulators` starts Auth and Firestore with `demo-kalendar`; `npx vite
+--mode emulator` runs the app against them (the Auth emulator's account picker replaces Google).
+
+### Preview of release/2.0
+
+`npm run deploy:preview` (Aleks, by hand, from a clean `release/2.0`; `scripts/stagePreview.ts`
+refuses anything else) builds the app, copies `dist/` to `dist-preview/kalendar-vystavok/` and
+deploys it to the Firebase Hosting **preview channel** `preview` of the real project for 30 days.
+It is the same build as GitHub Pages under the same base path; `/` redirects there (`firebase.json`,
+`hosting`). Its domain must be an authorized domain of Firebase Auth. Firebase Hosting is used only
+for this preview (SPEC Decision 22).
+
+Local check of the hosting config without the real project: `npm run build:emulator`, copy
+`dist-emulator/` to `dist-preview/kalendar-vystavok/`, then
+`npx firebase emulators:start --only auth,firestore,hosting --project demo-kalendar` and open
+<http://127.0.0.1:5050/>. (`node scripts/stagePreview.ts --local` stages `dist/` without the git
+checks, but `dist/` talks to the real project.)
+
+### Off-site backups
+
+`scripts/backupFirestore.ts` (SPEC 4.9) writes `data.json`, `countries.json`, `logos.json`,
+`users.json` (never the allowlist) and an importable `kalendar-data_YYYY-MM-DD.json`. It is run
+weekly by a workflow in a **private** backup repo (template `docs/backup-workflow.yml`). It runs
+Mondays 03:00 UTC with this repo's newest `v*` tag; a manual run can name another branch or tag
+(`ref`), which the first run before `v2.0.0` needs (`release/2.0`). A failed run fails the
+workflow and GitHub e-mails the repo owner.
+
+One-time set-up, before the 2.0 release, step by step with checks:
+[docs/RELEASE_2.0.md](docs/RELEASE_2.0.md), section 4 (private repo, read-only service account
+with Cloud Datastore Viewer, secret `FIREBASE_SERVICE_ACCOUNT`, workflow, first manual run).
+
+Restore: «Данные» → «Импорт» of `kalendar-data_*.json` from the backup repo.
 
 ### Testing storage
 
@@ -121,7 +162,7 @@ UI strings live only in `src/i18n/ru.ts`.
 ## CI and deployment
 
 `.github/workflows/ci.yml` runs on every push and pull request:
-install → lint → format check → typecheck → unit tests → emulator tests (Java 25) → build →
+install → lint → format check → typecheck → unit tests → emulator tests → build →
 e2e against the build.
 On `main`, after CI passes, `dist/` is deployed to GitHub Pages. `release/2.0` is the 2.0
 integration branch: CI runs there but never deploys; milestone PRs target it.
@@ -129,7 +170,8 @@ Vite `base` is `/kalendar-vystavok/`.
 
 **`release/2.0` merges into `main` only at the 2.0.0 release** (M12 done, version 2.0.0).
 Every push to `main` goes live, and M10 replaces the folder storage. CI enforces this: a pull
-request from `release/X.Y` into `main` fails unless `package.json` has version `X.Y.*`.
+request from `release/X.Y` into `main` fails unless `package.json` has a final version `X.Y.Z`;
+a pre-release such as `2.0.0-rc.1` (the preview) is refused (`scripts/releaseGuard.ts`).
 (PR #25 merged M9 into `main` early, on 2026-12-18. That was harmless, because M9 adds no app
 code: the 1.4.0 app and its e2e suite are unchanged.)
 
@@ -151,9 +193,19 @@ Release steps:
 --no-git-tag-version`), add the `CHANGELOG.md` entry.
 2. `npm run check`, `npm run build`, `npm run test:e2e`: all green.
 3. Merge the pull request to `main`; CI deploys to GitHub Pages.
-4. Tag the merge commit: `git tag v<x.y.z>` and `git push origin v<x.y.z>`.
+4. Tag the merge commit, for every release: `git tag -a v<x.y.z> -m "Release <x.y.z>"` and
+   `git push origin v<x.y.z>`. The rollback below and the off-site backup (SPEC 4.9) use these
+   tags. Releases before 1.4.0 were not tagged.
 5. Before a release for the secretary: print one A3 and one A4 page on the office printer and
    open the app on her PC (SPEC 7.2 manual checks). Open apps show the update banner within an
    hour, or on the next start.
+
+### Rollback
+
+Actions → **Rollback** → Run workflow, with an existing release tag such as `v1.4.0`
+(`.github/workflows/rollback.yml`). It builds that tag and deploys it to GitHub Pages without
+running the tests (the tag was tested at its release); it refuses any input that is not an
+existing `vX.Y.Z` tag. The next push to `main` deploys `main` again, so after a rollback revert
+the release on `main` before anything else is merged.
 
 The user guide for the secretary is [docs/USER_GUIDE.ru.md](docs/USER_GUIDE.ru.md).

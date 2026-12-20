@@ -1,7 +1,7 @@
 {
   "name": "kalendar-vystavok",
   "private": true,
-  "version": "1.4.0",
+  "version": "2.0.0-rc.1",
   "description": "Exhibition calendar: edit in the browser, print as A3/A4 PDF.",
   "type": "module",
   "engines": {
@@ -17,6 +17,8 @@
     "test:e2e": "firebase emulators:exec --only auth,firestore --project demo-kalendar \"playwright test\"",
     "emulators": "firebase emulators:start --only auth,firestore --project demo-kalendar",
     "deploy:rules": "firebase deploy --only firestore:rules --project vlads-calendar",
+    "build:preview": "npm run build && node scripts/stagePreview.ts",
+    "deploy:preview": "npm run build:preview && firebase hosting:channel:deploy preview --expires 30d --project vlads-calendar",
     "lint": "eslint .",
     "typecheck": "tsc -b --noEmit",
     "format": "prettier --write .",
@@ -50,6 +52,7 @@
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.8",
+    "firebase-admin": "^14.7.0",
     "firebase-tools": "^16.0.1",
     "flag-icons": "^7.6.0",
     "fontkit": "^3.0.0",

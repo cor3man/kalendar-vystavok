@@ -4,7 +4,7 @@ import { useCalendarStore } from '../../state/storeContext.ts';
 import controls from '../common/controls.module.css';
 import styles from '../start/screens.module.css';
 
-/** SPEC 5.13: nobody is signed in; Google popup sign-in. */
+/** SPEC 5.13: nobody is signed in; Google popup sign-in, with a notice after a sign-out (4.6). */
 export function LoginScreen({
   signingIn,
   error,
@@ -13,10 +13,16 @@ export function LoginScreen({
   error: SignInError | null;
 }) {
   const signIn = useCalendarStore((s) => s.signIn);
+  const notice = useCalendarStore((s) => s.loginNotice);
 
   return (
     <section className={styles.screen} data-testid="login-screen">
       <h2 className={styles.title}>{ru.login.title}</h2>
+      {notice !== null && (
+        <p className={styles.notice} role="alert" data-testid="login-notice" data-notice={notice}>
+          {ru.login.notices[notice]}
+        </p>
+      )}
       <div className={styles.choices}>
         <div>
           <button

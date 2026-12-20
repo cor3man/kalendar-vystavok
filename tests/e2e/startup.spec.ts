@@ -96,6 +96,21 @@ test.describe('login (SPEC 5.13)', () => {
     expect(cache).toBeNull();
   });
 
+  test('«Выйти» that cannot clear the local copy says so on the login screen', async ({ page }) => {
+    await useMemoryStorage(page, { signOutCacheBusy: true });
+    await page.goto('./');
+    await expect(page.getByTestId('calendar-preview')).toBeVisible();
+    const dialog = await openData(page);
+    await dialog.getByRole('button', { name: ru.account.signOut }).click();
+    const screen = page.getByTestId('login-screen');
+    await expect(screen).toBeVisible();
+    await expect(screen.getByRole('alert')).toHaveText(ru.login.notices.cacheKept);
+    // Only once: a later reload shows the plain login screen.
+    await page.reload();
+    await expect(page.getByTestId('login-screen')).toBeVisible();
+    await expect(page.getByTestId('login-notice')).toHaveCount(0);
+  });
+
   test('«Выйти» with changes that cannot be saved asks first', async ({ page }) => {
     await openWithSeed(page);
     await page.context().setOffline(true);
