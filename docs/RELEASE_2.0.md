@@ -1,8 +1,9 @@
 # Release 2.0 — preview, cutover and rollback
 
 For Aleks. In order: (1) deploy the security rules, (2) console checklist, (3) preview deployment and
-Vlad's acceptance test ([ACCEPTANCE_2.0.ru.md](ACCEPTANCE_2.0.ru.md)), (4) release day,
-(5) rollback if needed. The live 1.4 app (GitHub Pages) is untouched until step 4.
+Vlad's acceptance test ([ACCEPTANCE_2.0.ru.md](ACCEPTANCE_2.0.ru.md)), (4) off-site backups,
+(5) release day, (6) rollback if needed. Sections 1–4 come before the release; the live 1.4 app
+(GitHub Pages) is untouched until section 5.
 
 Facts this plan relies on:
 
@@ -45,7 +46,7 @@ Authentication
       three real accounts).
 - [ ] Settings → Authorized domains: `localhost`, `vlads-calendar.firebaseapp.com`,
       `vlads-calendar.web.app` (defaults) plus the **preview channel domain** after its first
-      deploy (section 3). `cor3man.github.io` is added on release day (section 4).
+      deploy (section 3). `cor3man.github.io` is added on release day (section 5).
 
 Firestore
 
@@ -93,26 +94,59 @@ stays the same for this channel on every redeploy.
 The preview shows version `2.0.0-rc.1` in «Данные». Running past 30 days: redeploy, which resets
 the expiry.
 
-## 4. Release day
+## 4. Off-site backups (before the release)
+
+Set up and proven before release day, so 2.0 never runs a week without a backup (SPEC 4.9). It
+needs data in Firestore: do it after section 3 (your sign-in and the 1.4 import on the preview).
+
+1. **Private repo.** Create a private GitHub repo, e.g. `kalendar-backup` (not this public one:
+   GitHub disables schedules in public repos after 60 days without activity).
+2. **Service account.** Google Cloud console of `vlads-calendar` → IAM & Admin → Service accounts →
+   Create: `firestore-backup`, the single role **Cloud Datastore Viewer** (read-only). Its Keys tab
+   → Add key → JSON: a key file is downloaded.
+3. **Secret.** In the backup repo: Settings → Secrets and variables → Actions → New repository
+   secret `FIREBASE_SERVICE_ACCOUNT` = the whole content of the key file. Then delete the key file
+   from your PC (and the recycle bin). The key never goes into this repo or a chat.
+4. **Workflow.** Copy [backup-workflow.yml](backup-workflow.yml) to `.github/workflows/backup.yml` in
+   the backup repo and commit it.
+5. **First run, by hand.** Actions → Firestore backup → Run workflow, with **ref `release/2.0`**:
+   no release tag contains the backup script yet (the newest is `v1.4.0`), so the scheduled run
+   would fail until `v2.0.0` exists.
+6. **Check the result.**
+   - [ ] The run is green, and its log names `release/2.0` and the written files, never the key.
+   - [ ] The backup repo has a new commit "Backup <date> (app release/2.0)" with
+         `firestore/data.json`, `countries.json`, `logos.json`, `users.json` and
+         `firestore/kalendar-data_<date>.json`.
+   - [ ] `allowlist` and the allowed e-mails appear in none of the files.
+   - [ ] Download `kalendar-data_<date>.json` and, on the preview, «Данные» → «Импорт»: the summary
+         shows the same counts as the data you imported in section 3. Cancel at the summary, or
+         import: it is the same data.
+7. **Failure notice.** GitHub e-mails the repo owner when a run fails. Check that Settings →
+   Notifications → Actions is set to "Only notify for failed workflows" (or more).
+
+From the release on, the schedule (Mondays 03:00 UTC) uses the newest tag, `v2.0.0`; release-day
+step 11 confirms that once.
+
+## 5. Release day
 
 Preconditions: Vlad's acceptance passed; sections 1–2 done; the rollback workflow is on `main`
-and was tested (section 5); the backup repo is prepared (README, "Off-site backups").
+and was tested (section 6); off-site backups run (section 4).
 
-| #   | Who             | Step                                                                                                                                                                     | Check                                                  |
-| --- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
-| 1   | Secretary       | In 1.4: «Данные» → «Экспорт». Send the file to Aleks, keep a copy. **No more edits in 1.4** from now on: they would not reach 2.0                                        | File `kalendar-data_YYYY-MM-DD.json` received          |
-| 2   | Aleks           | PR into `release/2.0`: `npm version 2.0.0 --no-git-tag-version`, CHANGELOG `[Unreleased]` → `[2.0.0] — <date>`. Merge after CI                                           | `package.json` says 2.0.0                              |
-| 3   | Aleks           | Authentication → Authorized domains: add `cor3man.github.io`                                                                                                             | Listed                                                 |
-| 4   | Aleks           | PR `release/2.0` → `main`. The release-branch guard passes only with 2.0.x. Merge with a **merge commit** (not squash), so the rollback can revert it                    | CI green, `deploy` job green                           |
-| 5   | Aleks           | Tag the merge commit: `git tag -a v2.0.0 -m "Release 2.0.0" <merge sha>`, `git push origin v2.0.0`                                                                       | Tag on GitHub                                          |
-| 6   | Aleks           | Open <https://cor3man.github.io/kalendar-vystavok/> (Ctrl+F5), «Войти через Google»                                                                                      | Main screen, «Данные» shows v2.0.0                     |
-| 7   | Aleks           | «Данные» → «Импорт» of the secretary's file. The app first downloads `kalendar-data_before-import_…json` (the preview test data); keep it until the release is confirmed | The summary counts match 1.4; the calendar matches 1.4 |
-| 8   | Aleks           | Print one A3 (`year`) and one A4 page on the office printer                                                                                                              | Same as from 1.4                                       |
-| 9   | Secretary, Vlad | On their PCs: close and reopen the app (or «Обновить» on the banner), sign in                                                                                            | Their data, their printouts                            |
-| 10  | Aleks           | `npx firebase hosting:channel:delete preview --project vlads-calendar`; remove the preview domain from Authorized domains                                                | Old preview URL is gone                                |
-| 11  | Aleks           | Install the backup workflow in the private repo (README) and run it once by hand                                                                                         | `firestore/*.json` committed; the data file imports    |
+| #   | Who             | Step                                                                                                                                                                     | Check                                                             |
+| --- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| 1   | Secretary       | In 1.4: «Данные» → «Экспорт». Send the file to Aleks, keep a copy. **No more edits in 1.4** from now on: they would not reach 2.0                                        | File `kalendar-data_YYYY-MM-DD.json` received                     |
+| 2   | Aleks           | PR into `release/2.0`: `npm version 2.0.0 --no-git-tag-version`, CHANGELOG `[Unreleased]` → `[2.0.0] — <date>`. Merge after CI                                           | `package.json` says 2.0.0                                         |
+| 3   | Aleks           | Authentication → Authorized domains: add `cor3man.github.io`                                                                                                             | Listed                                                            |
+| 4   | Aleks           | PR `release/2.0` → `main`. The release-branch guard passes only with 2.0.x. Merge with a **merge commit** (not squash), so the rollback can revert it                    | CI green, `deploy` job green                                      |
+| 5   | Aleks           | Tag the merge commit: `git tag -a v2.0.0 -m "Release 2.0.0" <merge sha>`, `git push origin v2.0.0`                                                                       | Tag on GitHub                                                     |
+| 6   | Aleks           | Open <https://cor3man.github.io/kalendar-vystavok/> (Ctrl+F5), «Войти через Google»                                                                                      | Main screen, «Данные» shows v2.0.0                                |
+| 7   | Aleks           | «Данные» → «Импорт» of the secretary's file. The app first downloads `kalendar-data_before-import_…json` (the preview test data); keep it until the release is confirmed | The summary counts match 1.4; the calendar matches 1.4            |
+| 8   | Aleks           | Print one A3 (`year`) and one A4 page on the office printer                                                                                                              | Same as from 1.4                                                  |
+| 9   | Secretary, Vlad | On their PCs: close and reopen the app (or «Обновить» on the banner), sign in                                                                                            | Their data, their printouts                                       |
+| 10  | Aleks           | `npx firebase hosting:channel:delete preview --project vlads-calendar`; remove the preview domain from Authorized domains                                                | Old preview URL is gone                                           |
+| 11  | Aleks           | Backup repo: Actions → Firestore backup → Run workflow with **ref empty** (the newest tag)                                                                               | Green; the log says `v2.0.0`; a new commit with the imported data |
 
-## 5. Rollback to 1.4
+## 6. Rollback to 1.4
 
 When 2.0 cannot be used (sign-in, data or printing broken) and a fix is not quick. Data does not
 move by itself in either direction: only by export and import.
@@ -169,6 +203,10 @@ the commits made after it, not 2.0 itself. Revert the revert first:
 Done once before release day: Rollback with `v1.4.0` while 1.4.0 is live, so users notice
 nothing.
 
-| Date                                               | Run | Duration | Result |
-| -------------------------------------------------- | --- | -------- | ------ |
-| _pending: needs `rollback.yml` on `main` (PR #34)_ |     |          |        |
+| Date                 | Run                                                                                                | Duration                                     | Result                                                                                                                                                                                                                                                              |
+| -------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-20 22:15 UTC | [50687299693](https://github.com/cor3man/kalendar-vystavok/actions/runs/50687299693), tag `v1.4.0` | 69 s from dispatch (build 37 s, deploy 11 s) | Green; log "Deploying v1.4.0 (00690cd), version 1.4.0". The site then answered 200 with the 1.4 start screen «Папка данных»; footer and «Данные» → «Версия приложения» show **v1.4.0** (checked in Chromium, «Данные» with the in-memory test flag, no real folder) |
+| 2026-12-20 22:19 UTC | [50687645699](https://github.com/cor3man/kalendar-vystavok/actions/runs/50687645699), tag `v9.9.9` | a few seconds                                | Refused as intended: failed at "Check the tag" ("Tag v9.9.9 does not exist"); build and deploy skipped                                                                                                                                                              |
+
+The run waited for nothing: `main`'s own deploy of PR #34 had finished first (both share the
+`pages` concurrency group, so one would have waited for the other anyway).

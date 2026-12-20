@@ -29,10 +29,18 @@ Version `2.0.0-rc.1`: the build of the preview. It becomes 2.0.0 on release day
   runbook and the rollback (including re-releasing after a revert). `docs/ACCEPTANCE_2.0.ru.md`:
   Vlad's acceptance test on the preview.
 - Rollback (on `main`, PR #34): `.github/workflows/rollback.yml` redeploys an existing release tag
-  to GitHub Pages; tag `v1.4.0`. From now on every release is tagged.
+  to GitHub Pages; tag `v1.4.0`. From now on every release is tagged. Tested on 2026-12-20 with
+  `v1.4.0` (69 s, the live site still shows v1.4.0) and with a missing tag (refused before the
+  build); recorded in `docs/RELEASE_2.0.md`.
 
 ### Changed — M12
 
+- Release branch guard (`scripts/releaseGuard.ts`, run by CI): `release/X.Y` → `main` needs a
+  **final** version `X.Y.Z`; a pre-release such as the preview's `2.0.0-rc.1` is refused. Before,
+  any `X.Y.*` passed.
+- Off-site backups are set up and run once by hand **before** the release
+  (`docs/RELEASE_2.0.md`, section 4). The workflow template takes an optional `ref` for manual
+  runs: until `v2.0.0` exists, no tag has the backup script, so the first run uses `release/2.0`.
 - `Session.signOut()` returns `{ cacheCleared }`; new `Session.onSignedOut()` (SPEC 6.3).
 - `docs/USER_GUIDE.ru.md` for 2.0: sign-in, working together, offline, moving from 1.x; the data
   folder, backups list and one-window sections are gone.
@@ -42,6 +50,7 @@ Version `2.0.0-rc.1`: the build of the preview. It becomes 2.0.0 on release day
 
 ### Tests — M12
 
+- Unit: the release guard (final versions, pre-releases, other lines, branch names, wired in CI).
 - Unit: sign-out results and the notices in the store, the memory and Firebase sessions and the
   lazy backend; preview staging and the hosting config; deploy scripts never run by tests or CI.
 - Emulator: the backup script (collections, no allowlist, importable data file, invalid data,

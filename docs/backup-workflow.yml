@@ -8,6 +8,11 @@ on:
   schedule:
     - cron: '0 3 * * 1' # Monday 03:00 UTC
   workflow_dispatch:
+    inputs:
+      ref:
+        description: 'App branch or tag to run (empty: the newest v* tag). Before v2.0.0 exists: release/2.0'
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -28,9 +33,16 @@ jobs:
         with:
           path: backup
 
-      - name: Find the newest release tag of the app
+      - name: Find the app version to run
         id: tag
+        env:
+          INPUT_REF: ${{ inputs.ref }}
         run: |
+          if [ -n "$INPUT_REF" ]; then
+            echo "Using $APP_REPO at $INPUT_REF (given by hand)"
+            echo "tag=$INPUT_REF" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           tag=$(git ls-remote --tags --refs "https://github.com/$APP_REPO.git" 'v*' \
             | sed 's#.*refs/tags/##' | sort -V | tail -n 1)
           if [ -z "$tag" ]; then echo "::error::No v* tag in $APP_REPO"; exit 1; fi

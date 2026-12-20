@@ -91,18 +91,14 @@ checks, but `dist/` talks to the real project.)
 
 `scripts/backupFirestore.ts` (SPEC 4.9) writes `data.json`, `countries.json`, `logos.json`,
 `users.json` (never the allowlist) and an importable `kalendar-data_YYYY-MM-DD.json`. It is run
-weekly by a workflow in a **private** backup repo. One-time set-up:
+weekly by a workflow in a **private** backup repo (template `docs/backup-workflow.yml`). It runs
+Mondays 03:00 UTC with this repo's newest `v*` tag; a manual run can name another branch or tag
+(`ref`), which the first run before `v2.0.0` needs (`release/2.0`). A failed run fails the
+workflow and GitHub e-mails the repo owner.
 
-1. Create a private repo, e.g. `kalendar-backup`.
-2. Google Cloud console of `vlads-calendar` → IAM & Admin → Service accounts → create
-   `firestore-backup` with the single role **Cloud Datastore Viewer** (read-only). Keys → Add key →
-   JSON.
-3. In the backup repo: Settings → Secrets and variables → Actions → new secret
-   `FIREBASE_SERVICE_ACCOUNT` = the whole key file. Then delete the downloaded key file.
-4. Copy `docs/backup-workflow.yml` to `.github/workflows/backup.yml` in the backup repo. It runs
-   Mondays 03:00 UTC with this repo's newest `v*` tag, so it needs a release tag (from `v2.0.0`).
-5. Actions → Firestore backup → Run workflow once: `firestore/*.json` is committed. A failed run
-   fails the workflow and GitHub e-mails the repo owner.
+One-time set-up, before the 2.0 release, step by step with checks:
+[docs/RELEASE_2.0.md](docs/RELEASE_2.0.md), section 4 (private repo, read-only service account
+with Cloud Datastore Viewer, secret `FIREBASE_SERVICE_ACCOUNT`, workflow, first manual run).
 
 Restore: «Данные» → «Импорт» of `kalendar-data_*.json` from the backup repo.
 
@@ -174,7 +170,8 @@ Vite `base` is `/kalendar-vystavok/`.
 
 **`release/2.0` merges into `main` only at the 2.0.0 release** (M12 done, version 2.0.0).
 Every push to `main` goes live, and M10 replaces the folder storage. CI enforces this: a pull
-request from `release/X.Y` into `main` fails unless `package.json` has version `X.Y.*`.
+request from `release/X.Y` into `main` fails unless `package.json` has a final version `X.Y.Z`;
+a pre-release such as `2.0.0-rc.1` (the preview) is refused (`scripts/releaseGuard.ts`).
 (PR #25 merged M9 into `main` early, on 2026-12-18. That was harmless, because M9 adds no app
 code: the 1.4.0 app and its e2e suite are unchanged.)
 
