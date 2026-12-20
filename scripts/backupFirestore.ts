@@ -9,7 +9,6 @@
 // app would reject is kept; the script then fails, which fails the workflow and notifies Aleks.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { cert, initializeApp, type ServiceAccount } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { defaultPersonalSettings } from '../src/domain/settings.ts';
@@ -128,7 +127,7 @@ async function main(argv: readonly string[]): Promise<void> {
   console.log(`Backup of ${projectId}: ${files.join(', ')}`);
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   main(process.argv).catch((error: unknown) => {
     // Only the message: never the environment or the key.
     console.error(`Backup failed: ${error instanceof Error ? error.message : String(error)}`);

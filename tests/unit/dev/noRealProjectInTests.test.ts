@@ -8,6 +8,8 @@ const REAL_PROJECT_ID = 'vlads-calendar';
 /** This file itself names the id it looks for. */
 const SELF = join('tests', 'unit', 'dev', 'noRealProjectInTests.test.ts');
 const CONFIG_FILES = ['vitest.config.ts', 'playwright.config.ts'];
+/** Run by hand by Aleks against the real project (README, docs/RELEASE_2.0.md); never by tests. */
+const DEPLOY_SCRIPTS = new Set(['deploy:rules', 'deploy:preview']);
 
 function filesUnder(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -32,10 +34,24 @@ describe('no test reaches the real Firebase project', () => {
       scripts: Record<string, string>;
     };
     for (const [name, script] of Object.entries(pkg.scripts)) {
-      if (script.includes('firebase ') && name !== 'deploy:rules') {
-        expect(script, name).toContain('--project demo-kalendar');
-      }
-      if (name !== 'deploy:rules') expect(script, name).not.toContain(REAL_PROJECT_ID);
+      if (DEPLOY_SCRIPTS.has(name)) continue;
+      if (script.includes('firebase ')) expect(script, name).toContain('--project demo-kalendar');
+      expect(script, name).not.toContain(REAL_PROJECT_ID);
+    }
+  });
+
+  it('no test or CI script runs a deploy script', () => {
+    const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    const runners = [
+      ...Object.entries(pkg.scripts)
+        .filter(([name]) => !DEPLOY_SCRIPTS.has(name))
+        .map(([, script]) => script),
+      ...filesUnder(join('.github', 'workflows')).map((path) => readFileSync(path, 'utf8')),
+    ];
+    for (const text of runners) {
+      for (const name of DEPLOY_SCRIPTS) expect(text).not.toContain(name);
     }
   });
 

@@ -1,5 +1,7 @@
 dist/
 dist-emulator/
+dist-preview/
+.firebase/
 coverage/
 playwright-report/
 test-results/
