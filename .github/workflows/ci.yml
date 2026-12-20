@@ -20,22 +20,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # A release branch reaches main (and the live app) only at its release: the version must
-      # already match, e.g. release/2.0 needs 2.0.x in package.json.
-      - name: Release branch guard
-        if: github.event_name == 'pull_request' && github.base_ref == 'main' && startsWith(github.head_ref, 'release/')
-        run: |
-          want="${GITHUB_HEAD_REF#release/}"
-          version=$(node -p "require('./package.json').version")
-          case "$version" in
-            "$want".*) echo "Release $version from $GITHUB_HEAD_REF" ;;
-            *) echo "::error::$GITHUB_HEAD_REF may merge into main only at its release (package.json version is $version)"; exit 1 ;;
-          esac
-
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
+
+      # A release branch reaches main (and the live app) only at its release, with a final
+      # version: release/2.0 needs 2.0.Z in package.json, never a pre-release like 2.0.0-rc.1.
+      - name: Release branch guard
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && startsWith(github.head_ref, 'release/')
+        run: node scripts/releaseGuard.ts
 
       - run: npm ci
       - run: npm run lint
