@@ -43,11 +43,12 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
-      # Firebase Emulator Suite (SPEC 7.2) needs Java 25+ (firebase-tools 16); the emulator jars are cached.
+      # Firebase Emulator Suite (SPEC 7.2): the minimum Java of firebase-tools, pinned in
+      # .java-version (README, Requirements). The emulator jars are cached.
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '25'
+          java-version-file: .java-version
 
       - uses: actions/cache@v6
         with:
