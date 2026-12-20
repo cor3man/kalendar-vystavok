@@ -1,0 +1,82 @@
+# Weekly off-site backup of the Firestore data (SPEC 4.9). TEMPLATE: copy this file to
+# `.github/workflows/backup.yml` of the PRIVATE backup repo, not this public one (GitHub disables
+# schedules in public repos after 60 days without activity). Set-up steps: README, "Off-site
+# backups". The only secret is FIREBASE_SERVICE_ACCOUNT (read-only key, Cloud Datastore Viewer).
+name: Firestore backup
+
+on:
+  schedule:
+    - cron: '0 3 * * 1' # Monday 03:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      APP_REPO: cor3man/kalendar-vystavok
+    steps:
+      - name: Check out the backup repo
+        uses: actions/checkout@v7
+        with:
+          path: backup
+
+      - name: Find the newest release tag of the app
+        id: tag
+        run: |
+          tag=$(git ls-remote --tags --refs "https://github.com/$APP_REPO.git" 'v*' \
+            | sed 's#.*refs/tags/##' | sort -V | tail -n 1)
+          if [ -z "$tag" ]; then echo "::error::No v* tag in $APP_REPO"; exit 1; fi
+          echo "Using $APP_REPO at $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the app at that tag
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.APP_REPO }}
+          ref: ${{ steps.tag.outputs.tag }}
+          path: app
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: app/.nvmrc
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install the app's dependencies
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+
+      # Writes data.json, countries.json, logos.json, users.json and kalendar-data_YYYY-MM-DD.json.
+      # It prints only file names and error messages, never the key.
+      - name: Back up Firestore
+        working-directory: app
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: node scripts/backupFirestore.ts ../backup/firestore
+
+      # Also after a failed backup step: the collection files it wrote are kept. The run still
+      # fails, so GitHub notifies the repo owner.
+      - name: Commit the backup
+        if: ${{ !cancelled() }}
+        working-directory: backup
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          [ -d firestore ] || { echo "Nothing written"; exit 0; }
+          # Only the newest dated data file; git history keeps every week.
+          ls firestore/kalendar-data_*.json 2>/dev/null | sort | head -n -1 | xargs -r rm --
+          git add -A firestore
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Backup $(date -u +%Y-%m-%d) (app $TAG)"
+          git push
