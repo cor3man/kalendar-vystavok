@@ -1,7 +1,7 @@
 {
   "name": "kalendar-vystavok",
   "private": true,
-  "version": "1.4.0",
+  "version": "2.0.0-rc.1",
   "description": "Exhibition calendar: edit in the browser, print as A3/A4 PDF.",
   "type": "module",
   "engines": {

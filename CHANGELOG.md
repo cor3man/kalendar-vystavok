@@ -5,6 +5,57 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+Version `2.0.0-rc.1`: the build of the preview. It becomes 2.0.0 on release day
+(docs/RELEASE_2.0.md).
+
+### Added — M12 Release 2.0 (release/2.0)
+
+- Login notices (SPEC 4.6, 5.13). «Выйти» that cannot clear the local copy of the data says so on
+  the login screen until the next sign-in, instead of only logging a console warning. With two
+  real tabs this does not happen: Firestore's multi-tab cache lets one tab clear it. The other
+  tab, though, used to stay on the main screen signed out, and its next save failed. Now it
+  follows to the login screen with «Вы вышли из календаря в другой вкладке»; its unsaved changes
+  are lost, as when signing out offline.
+- Off-site backups (SPEC 4.9): `scripts/backupFirestore.ts` writes `data`, `countries`, `logos`
+  and `users` (never `allowlist`) as JSON plus an importable `kalendar-data_YYYY-MM-DD.json`; the
+  collection files are kept even when the data is invalid, and the script then fails.
+  `docs/backup-workflow.yml` is the weekly workflow for the private backup repo. Dev dependency
+  `firebase-admin`.
+- Preview of `release/2.0` (approved M12, SPEC Decision 22, 6.4): `npm run deploy:preview` deploys
+  the production build, under the same base path, to a 30-day Firebase Hosting preview channel of
+  the real project. By hand, from a clean `release/2.0` only; HTML, `sw.js` and the manifest are
+  served `no-cache`.
+- `docs/RELEASE_2.0.md`: deploying the rules, the console checklist, the preview, the release-day
+  runbook and the rollback (including re-releasing after a revert). `docs/ACCEPTANCE_2.0.ru.md`:
+  Vlad's acceptance test on the preview.
+- Rollback (on `main`, PR #34): `.github/workflows/rollback.yml` redeploys an existing release tag
+  to GitHub Pages; tag `v1.4.0`. From now on every release is tagged.
+
+### Changed — M12
+
+- `Session.signOut()` returns `{ cacheCleared }`; new `Session.onSignedOut()` (SPEC 6.3).
+- `docs/USER_GUIDE.ru.md` for 2.0: sign-in, working together, offline, moving from 1.x; the data
+  folder, backups list and one-window sections are gone.
+- README: Firebase set-up, allowlist, emulators, preview, off-site backups. The minimum Java
+  (25) is stated once there and pinned in `.java-version`, which CI installs.
+- SPEC: Decision 22, 4.6, 4.9, 5.13, 6.2–6.4, 7.1, 7.2 and §8 M12, as approved for M12.
+
+### Tests — M12
+
+- Unit: sign-out results and the notices in the store, the memory and Firebase sessions and the
+  lazy backend; preview staging and the hosting config; deploy scripts never run by tests or CI.
+- Emulator: the backup script (collections, no allowlist, importable data file, invalid data,
+  empty database).
+- E2E: the cache notice on the memory flag (plus the a11y audit); two real tabs on the emulators,
+  where «Выйти» in one clears the cache and sends the other to the login screen.
+- By hand: the preview config on the Hosting emulator (redirect, cache headers, service worker
+  scope); a 2.0 export parsed by the `v1.4.0` import code (accepted, identical).
+
+### Demo — M12
+
+`npm run test:e2e`. By hand: open the app in two tabs against the emulators, «Выйти» in one: the
+other shows «Вы вышли из календаря в другой вкладке».
+
 ### Added — M11 Login, start-up and offline (release/2.0)
 
 - Google sign-in (SPEC 5.13): the login screen «Вход» with «Войти через Google» (popup, never

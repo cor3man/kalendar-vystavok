@@ -1,8 +1,10 @@
 # Kalendar vystavok
 
 Static web app for keeping a company's exhibition calendar and printing it as an A3 / A4 PDF.
-All data stays in a local folder on the user's computer. The full specification is in
-[docs/SPEC.md](docs/SPEC.md); the rules for the coding agent are in [CLAUDE.md](CLAUDE.md).
+Since v2.0 the data lives in one Firebase project (Cloud Firestore), shared by up to three
+allowlisted Google accounts; without a connection the last loaded data stays readable. The full
+specification is in [docs/SPEC.md](docs/SPEC.md); the rules for the coding agent are in
+[CLAUDE.md](CLAUDE.md). Release 2.0 (preview, cutover, rollback): [docs/RELEASE_2.0.md](docs/RELEASE_2.0.md).
 
 Live build: <https://cor3man.github.io/kalendar-vystavok/>
 
@@ -21,22 +23,24 @@ npm run dev                       # http://localhost:5173/kalendar-vystavok/
 
 ## Scripts
 
-| Script                  | What it does                                          |
-| ----------------------- | ----------------------------------------------------- |
-| `npm run dev`           | Vite dev server                                       |
-| `npm run build`         | Typecheck and production build into `dist/`           |
-| `npm run preview`       | Serve `dist/` on port 4173                            |
-| `npm test`              | Unit tests (Vitest), `tests/unit/`                    |
-| `npm run test:firebase` | Emulator tests (`tests/firebase/`, demo project)      |
-| `npm run test:e2e`      | E2E tests (Playwright, Chromium) inside the emulators |
-| `npm run lint`          | ESLint                                                |
-| `npm run typecheck`     | TypeScript, no emit                                   |
-| `npm run format`        | Prettier, write                                       |
-| `npm run format:check`  | Prettier, check only (used in CI)                     |
-| `npm run check`         | lint, format check, typecheck, unit, emulator tests   |
-| `npm run emulators`     | Start the Auth and Firestore emulators (demo project) |
-| `npm run deploy:rules`  | Deploy `firestore.rules` to the real project (Aleks)  |
-| `npm run icons`         | Regenerate the app icons from `public/icon.svg`       |
+| Script                   | What it does                                           |
+| ------------------------ | ------------------------------------------------------ |
+| `npm run dev`            | Vite dev server                                        |
+| `npm run build`          | Typecheck and production build into `dist/`            |
+| `npm run preview`        | Serve `dist/` on port 4173                             |
+| `npm test`               | Unit tests (Vitest), `tests/unit/`                     |
+| `npm run test:firebase`  | Emulator tests (`tests/firebase/`, demo project)       |
+| `npm run test:e2e`       | E2E tests (Playwright, Chromium) inside the emulators  |
+| `npm run lint`           | ESLint                                                 |
+| `npm run typecheck`      | TypeScript, no emit                                    |
+| `npm run format`         | Prettier, write                                        |
+| `npm run format:check`   | Prettier, check only (used in CI)                      |
+| `npm run check`          | lint, format check, typecheck, unit, emulator tests    |
+| `npm run emulators`      | Start the Auth and Firestore emulators (demo project)  |
+| `npm run deploy:rules`   | Deploy `firestore.rules` to the real project (Aleks)   |
+| `npm run build:preview`  | Build and stage `dist-preview/` for the preview        |
+| `npm run deploy:preview` | Deploy the preview channel of the real project (Aleks) |
+| `npm run icons`          | Regenerate the app icons from `public/icon.svg`        |
 
 Before every commit: `npm run check` must pass (it stops at the first failing step). Do not pipe
 it through `tail` or similar without `set -o pipefail`, or a failure is hidden.
@@ -58,10 +62,49 @@ Since v2.0 the data lives in Cloud Firestore and users sign in with Google (SPEC
   and their own `users/{uid}`; everything else, the allowlist included, is denied. Tests:
   `tests/firebase/rules.test.ts`.
 - **Deploying the rules** (by hand, never from CI): `npx firebase login`, then
-  `npm run deploy:rules`.
-- **Console set-up (once):** Authentication → Sign-in method: Google on, Email/Password off;
-  Authentication → Settings → Authorized domains: add `cor3man.github.io`; Firestore →
-  create `allowlist/<e-mail in lower case>` documents (no fields) for each user.
+  `npm run deploy:rules`; check it in the console (docs/RELEASE_2.0.md, section 1).
+- **Console set-up (once):** the checklist in docs/RELEASE_2.0.md, section 2: Google on,
+  Email/Password off, Authorized domains (`cor3man.github.io`, and the preview domain while it
+  exists), `allowlist/<e-mail in lower case>` documents (no fields) for each user.
+- **Allowlist.** Adding a user: Firestore → `allowlist` → Add document, ID = the Google e-mail in
+  lower case, no fields. Removing: delete the document; that account then sees «Нет доступа». The
+  addresses are never in this repo.
+- **Emulators.** `npm run emulators` starts Auth and Firestore with `demo-kalendar`; `npx vite
+--mode emulator` runs the app against them (the Auth emulator's account picker replaces Google).
+
+### Preview of release/2.0
+
+`npm run deploy:preview` (Aleks, by hand, from a clean `release/2.0`; `scripts/stagePreview.ts`
+refuses anything else) builds the app, copies `dist/` to `dist-preview/kalendar-vystavok/` and
+deploys it to the Firebase Hosting **preview channel** `preview` of the real project for 30 days.
+It is the same build as GitHub Pages under the same base path; `/` redirects there (`firebase.json`,
+`hosting`). Its domain must be an authorized domain of Firebase Auth. Firebase Hosting is used only
+for this preview (SPEC Decision 22).
+
+Local check of the hosting config without the real project: `npm run build:emulator`, copy
+`dist-emulator/` to `dist-preview/kalendar-vystavok/`, then
+`npx firebase emulators:start --only auth,firestore,hosting --project demo-kalendar` and open
+<http://127.0.0.1:5050/>. (`node scripts/stagePreview.ts --local` stages `dist/` without the git
+checks, but `dist/` talks to the real project.)
+
+### Off-site backups
+
+`scripts/backupFirestore.ts` (SPEC 4.9) writes `data.json`, `countries.json`, `logos.json`,
+`users.json` (never the allowlist) and an importable `kalendar-data_YYYY-MM-DD.json`. It is run
+weekly by a workflow in a **private** backup repo. One-time set-up:
+
+1. Create a private repo, e.g. `kalendar-backup`.
+2. Google Cloud console of `vlads-calendar` → IAM & Admin → Service accounts → create
+   `firestore-backup` with the single role **Cloud Datastore Viewer** (read-only). Keys → Add key →
+   JSON.
+3. In the backup repo: Settings → Secrets and variables → Actions → new secret
+   `FIREBASE_SERVICE_ACCOUNT` = the whole key file. Then delete the downloaded key file.
+4. Copy `docs/backup-workflow.yml` to `.github/workflows/backup.yml` in the backup repo. It runs
+   Mondays 03:00 UTC with this repo's newest `v*` tag, so it needs a release tag (from `v2.0.0`).
+5. Actions → Firestore backup → Run workflow once: `firestore/*.json` is committed. A failed run
+   fails the workflow and GitHub e-mails the repo owner.
+
+Restore: «Данные» → «Импорт» of `kalendar-data_*.json` from the backup repo.
 
 ### Testing storage
 
