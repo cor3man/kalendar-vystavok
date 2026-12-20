@@ -593,11 +593,16 @@ kalendar-vystavok/
       seed.ts               seed data (Appendix A)
     firebase/
       config.ts             env config; emulator only with a demo- project id
-      session.ts            Firebase Auth sign-in / sign-out, connectivity
+      session.ts            Session interface, sign-in errors, connectivity events
+      firebaseSession.ts    Firebase Auth sign-in / sign-out (popup), clears the cache
+      memorySession.ts      for tests and demo, same contract
+      app.ts                Firebase app, Auth, Firestore (persistent cache) → session + storage
     state/
       store.ts              Zustand store, actions, undo history
       autosave.ts
       startup.ts            start-up steps with timeouts (4.10)
+      connectivity.ts       offline and back online (4.6)
+      lazyBackend.ts        the Firebase chunk, loaded once for session and storage
     ui/
       toolbar/, calendar/, dialogs/, catalogue/, holidays/, data/, common/,
       settings/ (M6), layers/ (M7), login/ (v2.0)
@@ -610,7 +615,7 @@ kalendar-vystavok/
   tests/
     unit/                   mirrors src/domain, src/layout, src/storage
     firebase/               emulator tests: rules, Firestore adapter, backup script
-    e2e/                    Playwright specs
+    e2e/                    Playwright specs; e2e/emulator/ against the emulators
     fixtures/               data files incl. old schema versions
 ```
 

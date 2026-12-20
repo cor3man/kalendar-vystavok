@@ -5,6 +5,70 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Added — M11 Login, start-up and offline (release/2.0)
+
+- Google sign-in (SPEC 5.13): the login screen «Вход» with «Войти через Google» (popup, never
+  redirect), «Вход…» while signing in, and the errors «Окно входа закрыто», «Браузер заблокировал
+  окно входа — разрешите всплывающие окна», «Нет связи с сервером» and «Не удалось войти»
+  (details collapsed). An account that is not allowed sees «Нет доступа» with «Вы вошли как …» and
+  «Выйти».
+- «Выйти» in the Data dialog, with the signed-in e-mail; on the start-up error, «Нет доступа» and
+  invalid-data screens too. It saves pending changes first and asks «Несохранённые изменения будут
+  потеряны. Выйти?» when they cannot be saved. Signing out clears the local cache.
+- Start-up with timeouts (SPEC 4.10, closes #19): load the app, restore the session, seed and
+  load, each step with 15 s. «Загрузка…» never stays longer: the error screen «Не удалось
+  загрузить данные» gives the reason (no network, no access, timeout, failure), «Повторить»,
+  «Выйти» and «Подробнее». An app chunk that fails to load shows it too; «Повторить» then reloads
+  the page.
+- Invalid data (SPEC 4.4): «Загрузить из файла» replaces it with a JSON file after the counts are
+  confirmed; the stored documents are downloaded first as
+  `kalendar-data_invalid_YYYY-MM-DD_HH-mm-ss.json`.
+- Offline read-only mode (SPEC 4.6): Firestore's persistent local cache keeps the last loaded
+  data. Without a connection the banner «Нет связи — изменения не сохраняются» shows, editing,
+  undo, the catalogue, holidays, the shared settings and imports are disabled; year, format, the
+  layer filter and the personal settings still work and are written later. PDF, print and export
+  work. The app is online again when the browser reports a network and a read from the server
+  succeeds (checked every 10 s); then pending changes are saved (the conflict dialog may follow),
+  or, without any, the data is read again. A start-up without a connection opens the cached data
+  read-only, or shows «Нет связи с сервером» with «Повторить» when nothing is cached.
+
+### Changed — M11
+
+- Personal settings in `users/{uid}` are read field by field: valid fields are kept, only missing
+  or invalid ones get their default; each list of the layer filter counts on its own. Before, one
+  bad field reset them all. The shared data stays strict (SPEC 4.4).
+- Storage contract (SPEC 6.3): `LoadResult.fromCache`, `checkConnection()`, a forced save before a
+  load (an import over invalid data), and the raw documents on `DataFileError('invalid')`.
+- The Firebase chunk is loaded once for the session and the storage (`state/lazyBackend.ts`,
+  replaces `lazyStorage.ts`).
+- `npm run test:e2e` runs inside `firebase emulators:exec`, so it needs Java 25 too. A second
+  build, `npm run build:emulator` (`dist-emulator/`, port 4371), serves the emulator specs.
+
+### Tests — M11
+
+- Unit: the start-up steps, errors and timeouts with fake timers; the offline transitions; the lazy
+  backend; the sign-in error mapping and the memory session; the store's login, sign-out, offline
+  and invalid-data flows; lenient personal settings field by field.
+- Emulator (Vitest): the cached load when the server cannot be reached, nothing cached → offline,
+  `checkConnection`, a forced save over invalid data, the raw documents, personal settings field
+  by field.
+- E2E on the memory flag: login and its errors, «Нет доступа», «Выйти» with and without unsaved
+  changes, every start-up step failing or never finishing (15 s with Playwright's clock), a chunk
+  that fails to load, invalid data replaced from a file, offline banner and read-only mode,
+  start-up offline with and without cached data; a11y audits of the new screens.
+- E2E against the emulators (`tests/e2e/emulator/`): the Auth emulator's Google popup, a closed
+  popup, an account not on the allowlist, two users keeping their own view settings, «Выйти»
+  clearing the cache; seed once with two users racing, autosave and reload, another user's view
+  after a reload, conflict reload / overwrite, invalid data from a file, export and 1.x import
+  that prints; offline, back online, start-up offline with and without cache (service worker on).
+
+### Demo — M11
+
+`npm run test:e2e` (memory and emulator projects). By hand: `npm run emulators`, then
+`npx vite --mode emulator`: the login screen; «Войти через Google» opens the emulator's account
+picker; an account without `allowlist/{email}` sees «Нет доступа». DevTools → Network → Offline
+shows the banner and disables editing; back online, the changes are saved.
+
 ### Fixed — loading older schema versions from Firestore (release/2.0, before M11)
 
 - Data in Firestore saved by an older app version now opens migrated, as SPEC 4.5 requires. Before
