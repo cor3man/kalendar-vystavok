@@ -7,6 +7,7 @@ interface RadioFieldProps<T extends string> {
   value: T;
   options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;
+  disabled?: boolean;
 }
 
 /** A labelled group of native radio buttons (SPEC 5.10). */
@@ -15,10 +16,11 @@ export function RadioField<T extends string>({
   value,
   options,
   onChange,
+  disabled = false,
 }: RadioFieldProps<T>) {
   const name = useId();
   return (
-    <fieldset className={styles.fieldset}>
+    <fieldset className={styles.fieldset} disabled={disabled}>
       <legend className={form.label}>{legend}</legend>
       {options.map((o) => (
         <label key={o.value} className={form.check}>

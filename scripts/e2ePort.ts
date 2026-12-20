@@ -1,9 +1,12 @@
-// The e2e preview port (playwright.config.ts). Playwright never reuses a server there: every run
+// The e2e preview ports (playwright.config.ts). Playwright never reuses a server there: every run
 // builds and serves the current code itself, and a busy port fails the run at once.
 import { spawnSync } from 'node:child_process';
 
 /** Only e2e runs use this port; `npm run preview` stays on 4173. */
 export const E2E_PORT = 4370;
+
+/** The `emulator` build of the e2e run (SPEC 7.2). */
+export const E2E_EMULATOR_PORT = 4371;
 
 const HOSTS = ['127.0.0.1', '::1'];
 

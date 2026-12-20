@@ -9,7 +9,7 @@ Live build: <https://cor3man.github.io/kalendar-vystavok/>
 ## Development setup
 
 Requirements: Node.js 26 LTS (see `.nvmrc`), npm, and Java 25 or newer for the Firebase
-Emulator Suite (`npm run test:firebase`, part of `npm run check`).
+Emulator Suite (`npm run test:firebase`, part of `npm run check`, and `npm run test:e2e`).
 
 ```sh
 npm ci
@@ -26,7 +26,7 @@ npm run dev                       # http://localhost:5173/kalendar-vystavok/
 | `npm run preview`       | Serve `dist/` on port 4173                            |
 | `npm test`              | Unit tests (Vitest), `tests/unit/`                    |
 | `npm run test:firebase` | Emulator tests (`tests/firebase/`, demo project)      |
-| `npm run test:e2e`      | E2E tests (Playwright, Chromium) against the build    |
+| `npm run test:e2e`      | E2E tests (Playwright, Chromium) inside the emulators |
 | `npm run lint`          | ESLint                                                |
 | `npm run typecheck`     | TypeScript, no emit                                   |
 | `npm run format`        | Prettier, write                                       |
@@ -67,22 +67,32 @@ The app keeps its data in Cloud Firestore behind the `Storage` interface (SPEC 4
 tests inject the in-memory adapter with an init script:
 `window.__KALENDAR_TEST__ = { storage: 'memory' }` (see `tests/e2e/helpers.ts`). It keeps the same
 documents as Firestore in `sessionStorage`, so a reload keeps the data; the flag can also start
-from given data (`initialData`, `documents`) or with nobody signed in (`signedOut`). The app puts
-the storage on the flag object as `memory`, so a test can simulate another user's save or a
-failing save (see `tests/e2e/storage.spec.ts`). Flows against the emulators come in M11.
+from given data (`initialData`, `documents`), with nobody signed in (`signedOut`), with an account
+that is not allowed (`notMember`), offline (`offline`), or with start-up faults (`failLoads`,
+`stall`, `failApp`, `failSignIn`; see `src/vite-env.d.ts`). The app puts the storage and session on
+the flag object as `memory` and `session`, so a test can simulate another user's save or a failing
+save (see `tests/e2e/storage.spec.ts`, `tests/e2e/startup.spec.ts`).
+
+The storage, login and offline flows also run against the Firebase emulators
+(`tests/e2e/emulator/`): `npm run test:e2e` starts the Auth and Firestore emulators
+(`demo-kalendar`) and runs Playwright inside them. These specs use a second build,
+`npm run build:emulator` (`vite build --mode emulator`, into `dist-emulator/`), served on port 4371;
+they sign in with the test flag `emulatorUser: { email }` (honoured only in an emulator build) or
+through the Auth emulator's Google popup, and run one at a time because they share one database.
 
 The flag is not reachable from a URL. E2E specs have their own `tsconfig.e2e.json` with DOM
 types, because code passed to `page.evaluate` runs in the browser.
 
-Every `npm run test:e2e` builds the current code and serves it itself on its own port, 4370
-(`scripts/e2ePort.ts`). The `npm run preview` port 4173 is separate, so a manual preview can stay
-open. Playwright never reuses a running server. If port 4370 is busy, for example because of a
+Every `npm run test:e2e` builds the current code and serves it itself on its own ports, 4370 and
+4371 (`scripts/e2ePort.ts`). The `npm run preview` port 4173 is separate, so a manual preview can stay
+open. Playwright never reuses a running server. If port 4370 or 4371 is busy, for example because of a
 stale server from an interrupted run, the run stops at once and the message says how to find
 and stop that process.
 
 Other e2e notes:
 
-- Service workers are blocked in every spec except `pwa.spec.ts`, which tests install,
+- Service workers are blocked in every spec except `pwa.spec.ts` and the offline start-up tests
+  of `tests/e2e/emulator/offline.spec.ts`. `pwa.spec.ts` tests install,
   offline use and the update banner. It simulates a new deploy by changing one character of
   `dist/sw.js` (and restores it), because Playwright cannot intercept the browser's
   service-worker update check.

@@ -16,13 +16,26 @@ export interface MemoryFlags {
   initialData?: string;
   /** Raw documents to start from, e.g. invalid data. */
   documents?: unknown;
-  /** Nobody signed in: the start-up ends on the error screen. */
+  /** Nobody signed in: the login screen. */
   signedOut?: boolean;
+  /** The signed-in account is not on the allowlist: «Нет доступа». */
+  notMember?: boolean;
+  /** The memory storage starts offline (nothing cached unless an earlier page load cached it). */
+  offline?: boolean;
+  /** Every sign-in fails with this reason. */
+  failSignIn?: 'popupClosed' | 'popupBlocked' | 'offline' | 'failed';
+  /** The first `count` loads (and seed checks) fail. */
+  failLoads?: { kind: 'offline' | 'denied' | 'failed'; count?: number };
+  /** The first call of this start-up step never finishes. */
+  stall?: 'app' | 'session' | 'seed' | 'load';
+  /** Loading the app's code fails. */
+  failApp?: boolean;
 }
 
 /**
- * Injects memoryStorage through the test flag (SPEC 7.2). Its documents live in sessionStorage,
- * so a reload keeps the data; the storage itself is `window.__KALENDAR_TEST__.memory`.
+ * Injects the memory storage and session through the test flag (SPEC 7.2). Its documents and the
+ * signed-in user live in sessionStorage, so a reload keeps them; the storage itself is
+ * `window.__KALENDAR_TEST__.memory`, the session `window.__KALENDAR_TEST__.session`.
  */
 export async function useMemoryStorage(page: Page, flags: MemoryFlags = {}): Promise<void> {
   await page.addInitScript((f) => {

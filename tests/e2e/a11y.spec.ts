@@ -17,9 +17,33 @@ async function expectNoViolations(page: Page): Promise<void> {
 }
 
 test('start-up error screen', async ({ page }) => {
-  await useMemoryStorage(page, { signedOut: true });
+  await useMemoryStorage(page, { failLoads: { kind: 'failed', count: 10 } });
   await page.goto('./');
   await expect(page.getByTestId('startup-error')).toBeVisible();
+  await expectNoViolations(page);
+});
+
+test('login screen, with a sign-in error', async ({ page }) => {
+  await useMemoryStorage(page, { signedOut: true, failSignIn: 'failed' });
+  await page.goto('./');
+  await expect(page.getByTestId('login-screen')).toBeVisible();
+  await expectNoViolations(page);
+  await page.getByRole('button', { name: ru.login.signIn }).click();
+  await expect(page.getByTestId('login-error')).toBeVisible();
+  await expectNoViolations(page);
+});
+
+test('«Нет доступа» screen', async ({ page }) => {
+  await useMemoryStorage(page, { notMember: true });
+  await page.goto('./');
+  await expect(page.getByTestId('no-access')).toBeVisible();
+  await expectNoViolations(page);
+});
+
+test('main screen offline, with the banner', async ({ page }) => {
+  await openWithSeed(page);
+  await page.context().setOffline(true);
+  await expect(page.getByTestId('offline-banner')).toBeVisible();
   await expectNoViolations(page);
 });
 

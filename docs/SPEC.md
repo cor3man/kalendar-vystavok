@@ -296,7 +296,7 @@ allowlist/{email}         who may use the data (4.8); edited only in the Firebas
 ### 4.4 Loading and validation
 
 - Loading reads `data/main`, then all `countries` and `logos` documents, then the revision of `data/main` again; if it moved in between, it reads again, at most 3 times (then a start-up error, 4.10).
-- The reassembled `DataFile` is validated with the schema (zod) as in 1.x: shapes, ISO dates, end ≥ start, `#RRGGBB` colours, PNG / SVG data URLs, unique ids, and references from events and exhibitions to existing exhibitions and countries. Unknown fields are dropped. The fields `revision` and `countryOrder` belong to the storage, not to `DataFile`. Missing or invalid personal settings are replaced by the defaults of 5.10 (they never make the data invalid).
+- The reassembled `DataFile` is validated with the schema (zod) as in 1.x: shapes, ISO dates, end ≥ start, `#RRGGBB` colours, PNG / SVG data URLs, unique ids, and references from events and exhibitions to existing exhibitions and countries. Unknown fields are dropped. The fields `revision` and `countryOrder` belong to the storage, not to `DataFile`. Personal settings are read leniently, field by field: `lastYear`, `lastFormat`, `selectionMode`, `startup` and `recentColors` are each kept when valid and replaced by their default of 5.10 when missing or invalid; `layers.directionIds`, `layers.groupIds` and `layers.cities` are each treated the same way on their own. Unknown fields are dropped. Personal settings never make the data invalid; the shared data stays strict.
 - Invalid data is never overwritten by autosave. The screen «Данные в базе повреждены» shows the technical details (collapsed) and offers «Повторить», «Выйти» and «Загрузить из файла»: importing a JSON file (4.7) replaces the data after confirmation; before that, the raw documents are downloaded as `kalendar-data_invalid_YYYY-MM-DD_HH-mm-ss.json`.
 - Unknown higher `schemaVersion`: open read-only with the message «Данные сохранены более новой версией приложения» if the data still matches the current schema; otherwise treat it as invalid.
 
@@ -593,11 +593,16 @@ kalendar-vystavok/
       seed.ts               seed data (Appendix A)
     firebase/
       config.ts             env config; emulator only with a demo- project id
-      session.ts            Firebase Auth sign-in / sign-out, connectivity
+      session.ts            Session interface, sign-in errors, connectivity events
+      firebaseSession.ts    Firebase Auth sign-in / sign-out (popup), clears the cache
+      memorySession.ts      for tests and demo, same contract
+      app.ts                Firebase app, Auth, Firestore (persistent cache) → session + storage
     state/
       store.ts              Zustand store, actions, undo history
       autosave.ts
       startup.ts            start-up steps with timeouts (4.10)
+      connectivity.ts       offline and back online (4.6)
+      lazyBackend.ts        the Firebase chunk, loaded once for session and storage
     ui/
       toolbar/, calendar/, dialogs/, catalogue/, holidays/, data/, common/,
       settings/ (M6), layers/ (M7), login/ (v2.0)
@@ -610,7 +615,7 @@ kalendar-vystavok/
   tests/
     unit/                   mirrors src/domain, src/layout, src/storage
     firebase/               emulator tests: rules, Firestore adapter, backup script
-    e2e/                    Playwright specs
+    e2e/                    Playwright specs; e2e/emulator/ against the emulators
     fixtures/               data files incl. old schema versions
 ```
 
@@ -649,20 +654,27 @@ interface TextMeasurer { width(text: string, size: number, bold: boolean): numbe
 // production: canvas measureText with the loaded font; tests: fontkit-based measurer on the same TTF
 
 interface Storage {
-  load(): Promise<LoadResult>;                  // { data, readOnly: 'newerVersion' | null, migratedFrom }
-                                                // throws DataFileError ('invalid' | 'newer')
-                                                // or StorageError ('offline' | 'denied' | 'failed')
+  load(): Promise<LoadResult>;                  // { data, readOnly: 'newerVersion' | null, migratedFrom,
+                                                //   fromCache } — fromCache: read from the local
+                                                //   cache because the server is unreachable (4.6)
+                                                // throws DataFileError ('invalid' with the raw
+                                                // documents | 'newer') or StorageError ('offline' |
+                                                // 'denied' | 'failed')
   save(data: DataFile, options?: { force?: boolean }): Promise<void>;
                                                 // revision-checked transaction(s) (4.3); throws
-                                                // ExternalChangeError unless force
+                                                // ExternalChangeError unless force. A forced save
+                                                // also works before a successful load (writing an
+                                                // imported file over invalid data, 4.4)
+  checkConnection(): Promise<boolean>;          // reads data/main from the server: true when it
+                                                // answers, false when unreachable (4.6)
   seedIfEmpty(build: () => Promise<DataFile>): Promise<'seeded' | 'exists'>;  // 4.2
   savePersonal(settings: PersonalSettings): Promise<void>;  // users/{uid}, no revision (4.3)
   info(): { lastSavedAt: number | null; revision: number | null };
 }
 
 interface Session {                             // Firebase Auth (4.8, 5.13)
-  restore(): Promise<{ email: string } | null>; // remembered session, or null
-  signIn(): Promise<void>;                      // Google popup; throws SignInError
+  restore(): Promise<{ uid: string; email: string } | null>; // remembered session, or null
+  signIn(): Promise<{ uid: string; email: string }>;          // Google popup; throws SignInError
   signOut(): Promise<void>;                     // also clears the local cache (4.6)
   onConnectivity(listener: (online: boolean) => void): () => void;
 }
@@ -721,7 +733,7 @@ The app must never lose data, must print exactly what the preview shows, and mus
 - Adapter: load / save round trip with flags and logos; personal settings per user, written without a revision and never conflicting; conflict when another client saved; force overwrite; split saves; seed written exactly once when two clients race; invalid main document → `DataFileError`; offline → `StorageError('offline')`.
 - Backup script: exports `data`, `countries`, `logos` and `users`, never `allowlist`, and writes a `DataFile` that the app's schema accepts.
 
-**End-to-end tests (Playwright)** against the production build, with `memoryStorage` injected through a test flag (`window.__KALENDAR_TEST__ = { storage: 'memory' }`, set by an init script; not reachable from a URL). Since v2.0, storage, login, offline and start-up flows run against the emulators with a build in `emulator` mode (4.10 faults injected through the same test flag). One test drives the Auth emulator's Google popup; the others sign in through a test-flag hook with an emulator Google credential:
+**End-to-end tests (Playwright)** against the production build, run by `npm run test:e2e` inside `firebase emulators:exec` (so they need Java too), with `memoryStorage` injected through a test flag (`window.__KALENDAR_TEST__ = { storage: 'memory' }`, set by an init script; not reachable from a URL). Since v2.0, storage, login and offline flows run against the emulators with a second build in `emulator` mode (`dist-emulator/`, its own port, one worker, as the specs share one database); start-up faults (4.10) are injected through the test flag on `memoryStorage`. One test drives the Auth emulator's Google popup; the others sign in through a test-flag hook with an emulator Google credential:
 
 - Create an event by dragging 3 days; it appears in the preview and the list.
 - Drag across a month boundary.

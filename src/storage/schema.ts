@@ -86,13 +86,43 @@ const settings = z.object({
 
 const personalSettings = settings.omit({ weekendTint: true, heldMark: true });
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** `raw` when it matches `schema`, else a copy of the fallback. */
+function fieldOr<T>(schema: z.ZodType<T>, raw: unknown, fallback: T): T {
+  const result = schema.safeParse(raw);
+  return result.success ? result.data : structuredClone(fallback);
+}
+
 /**
- * A user's personal settings document field (SPEC 4.2), or null when missing or invalid: then
- * the defaults apply and the data stays valid (SPEC 4.4).
+ * A user's personal settings document field (SPEC 4.2), read leniently field by field (SPEC 4.4):
+ * each valid field is kept, each missing or invalid one gets its value from `defaults`; each list
+ * of `layers` counts as a field of its own. Unknown fields are dropped. Never fails: personal
+ * settings never make the data invalid.
  */
-export function parsePersonalSettings(raw: unknown): PersonalSettings | null {
-  const result = personalSettings.safeParse(raw);
-  return result.success ? result.data : null;
+export function parsePersonalSettings(raw: unknown, defaults: PersonalSettings): PersonalSettings {
+  const record = isPlainObject(raw) ? raw : {};
+  const shape = personalSettings.shape;
+  const rawLayers = isPlainObject(record.layers) ? record.layers : {};
+  const layerShape = layers.shape;
+  return {
+    lastYear: fieldOr(shape.lastYear, record.lastYear, defaults.lastYear),
+    lastFormat: fieldOr(shape.lastFormat, record.lastFormat, defaults.lastFormat),
+    selectionMode: fieldOr(shape.selectionMode, record.selectionMode, defaults.selectionMode),
+    startup: fieldOr(shape.startup, record.startup, defaults.startup),
+    recentColors: fieldOr(shape.recentColors, record.recentColors, defaults.recentColors),
+    layers: {
+      directionIds: fieldOr(
+        layerShape.directionIds,
+        rawLayers.directionIds,
+        defaults.layers.directionIds,
+      ),
+      groupIds: fieldOr(layerShape.groupIds, rawLayers.groupIds, defaults.layers.groupIds),
+      cities: fieldOr(layerShape.cities, rawLayers.cities, defaults.layers.cities),
+    },
+  };
 }
 
 /** Everything except `schemaVersion`, which the pipeline checks and sets itself. */

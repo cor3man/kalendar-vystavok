@@ -6,8 +6,19 @@ import {
   type RulesTestEnvironment,
   type TokenOptions,
 } from '@firebase/rules-unit-testing';
-import { disableNetwork, setLogLevel, type Firestore } from 'firebase/firestore';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
+import {
+  connectFirestoreEmulator,
+  disableNetwork,
+  enableNetwork,
+  initializeFirestore,
+  memoryLocalCache,
+  memoryLruGarbageCollector,
+  setLogLevel,
+  terminate,
+  type Firestore,
+} from 'firebase/firestore';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   defaultPersonalSettings,
   splitSettings,
@@ -29,11 +40,15 @@ const LOGO: ImageData = { dataUrl: 'data:image/png;base64,AAAA', width: 60, heig
 const MEMBERS = { alice: 'alice@example.com', bob: 'bob@example.com' } as const;
 
 let env: RulesTestEnvironment;
+let emulator: { host: string; port: number };
+/** Apps with a keeping local cache, deleted after each test. */
+const cachedApps: FirebaseApp[] = [];
 
 beforeAll(async () => {
   // Offline and denied requests are expected here; the SDK would log each one.
   setLogLevel('silent');
-  const { host, port } = assertEmulatorEnv();
+  emulator = assertEmulatorEnv();
+  const { host, port } = emulator;
   env = await initializeTestEnvironment({
     projectId: TEST_PROJECT_ID,
     firestore: { host, port, rules: readFileSync('firestore.rules', 'utf8') },
@@ -42,6 +57,10 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await env.cleanup();
+});
+
+afterEach(async () => {
+  for (const app of cachedApps.splice(0)) await deleteApp(app);
 });
 
 beforeEach(async () => {
@@ -60,6 +79,25 @@ function google(email: string): TokenOptions {
 function dbAs(uid: string, email: string): Firestore {
   // rules-unit-testing returns the compat instance; the modular API accepts it (it unwraps it).
   return env.authenticatedContext(uid, google(email)).firestore() as unknown as Firestore;
+}
+
+/**
+ * A client whose local cache keeps documents after a read (LRU), like the app's persistent cache
+ * (SPEC 4.6). rules-unit-testing clients drop documents nobody listens to.
+ */
+function cachedDbAs(uid: keyof typeof MEMBERS): Firestore {
+  const app = initializeApp(
+    { projectId: TEST_PROJECT_ID, apiKey: 'demo-api-key' },
+    `cached-${uid}-${String(cachedApps.length)}`,
+  );
+  cachedApps.push(app);
+  const db = initializeFirestore(app, {
+    localCache: memoryLocalCache({ garbageCollector: memoryLruGarbageCollector() }),
+  });
+  connectFirestoreEmulator(db, emulator.host, emulator.port, {
+    mockUserToken: { user_id: uid, ...google(MEMBERS[uid]) },
+  });
+  return db;
 }
 
 function client(uid: keyof typeof MEMBERS, options: { limits?: SaveLimits; db?: Firestore } = {}) {
@@ -154,7 +192,12 @@ describe('load and save (SPEC 4.3, 4.4)', () => {
   it('round-trips the data with flags and logos', async () => {
     const data = await seeded(client('alice').storage);
     const loaded = await client('bob').storage.load();
-    expect(loaded).toEqual({ data: withDefaultPersonal(data), readOnly: null, migratedFrom: null });
+    expect(loaded).toEqual({
+      data: withDefaultPersonal(data),
+      readOnly: null,
+      migratedFrom: null,
+      fromCache: false,
+    });
   });
 
   it('writes only the changed image documents and deletes removed ones', async () => {
@@ -310,6 +353,28 @@ describe('personal settings (SPEC 4.2, 4.3)', () => {
     });
     expect(splitSettings((await client('bob').storage.load()).data.settings).personal).toEqual(bob);
   });
+
+  it('are read field by field: an invalid field gets its default, the others stay (SPEC 4.4)', async () => {
+    await seeded(client('alice').storage);
+    const stored = {
+      ...defaultPersonalSettings(2027),
+      lastFormat: 'h1',
+      selectionMode: 'drag',
+      startup: 'sometimes',
+      layers: { directionIds: [], groupIds: 'g1', cities: ['Минск'] },
+    };
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().doc('users/alice').set({ settings: stored });
+    });
+    const { data } = await client('alice').storage.load();
+    expect(splitSettings(data.settings).personal).toEqual({
+      ...defaultPersonalSettings(2027),
+      lastFormat: 'h1',
+      selectionMode: 'drag',
+      startup: 'last',
+      layers: { directionIds: [], groupIds: [], cities: ['Минск'] },
+    });
+  });
 });
 
 describe('errors (SPEC 4.4, 4.10)', () => {
@@ -346,12 +411,96 @@ describe('errors (SPEC 4.4, 4.10)', () => {
 
   // Only reads honour disableNetwork(); transactions talk to the backend directly. A save without
   // a connection fails with the same 'unavailable' code (mapping: tests/unit/storage).
-  it('reports offline for a load without a connection', async () => {
+  it('reports offline for a load without a connection and with nothing cached', async () => {
     await seeded(client('alice').storage);
     const offline = client('bob');
     await disableNetwork(offline.db);
     const error: unknown = await offline.storage.load().catch((e: unknown) => e);
     expect(error).toBeInstanceOf(StorageError);
     expect((error as StorageError).kind).toBe('offline');
+  });
+
+  it('gives the raw documents with invalid data (SPEC 4.4)', async () => {
+    await seeded(client('alice').storage);
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().doc('data/main').update({ events: 'broken' });
+    });
+    const error: unknown = await client('alice')
+      .storage.load()
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(DataFileError);
+    const raw = (error as DataFileError).raw as {
+      main: { events: unknown };
+      countries: Record<string, unknown>;
+      users: Record<string, unknown>;
+    };
+    expect(raw.main.events).toBe('broken');
+    expect(Object.keys(raw.countries).length).toBeGreaterThan(0);
+    expect(raw.users).toEqual({});
+  });
+});
+
+describe('offline (SPEC 4.6)', () => {
+  it('loads the local cache when the server cannot be reached', async () => {
+    const data = await seeded(client('alice').storage);
+    const db = cachedDbAs('bob');
+    const storage = createFirestoreStorage({ db, uid: () => 'bob', currentYear: () => YEAR });
+    expect((await storage.load()).fromCache).toBe(false);
+    expect(await storage.checkConnection()).toBe(true);
+
+    await disableNetwork(db);
+    expect(await storage.checkConnection()).toBe(false);
+    const cached = await storage.load();
+    expect(cached.fromCache).toBe(true);
+    expect(cached.data).toEqual(withDefaultPersonal(data));
+    await enableNetwork(db);
+    expect(await storage.checkConnection()).toBe(true);
+  });
+
+  it('reads the cache at once when the browser reports no network', async () => {
+    await seeded(client('alice').storage);
+    const db = cachedDbAs('bob');
+    let online = true;
+    const storage = createFirestoreStorage({
+      db,
+      uid: () => 'bob',
+      currentYear: () => YEAR,
+      isOnline: () => online,
+    });
+    await storage.load();
+    await client('alice').storage.load();
+    online = false;
+    expect((await storage.load()).fromCache).toBe(true);
+    await terminate(db);
+  });
+
+  it('saves changes made before the connection was lost once it is back', async () => {
+    const data = await seeded(client('alice').storage);
+    const db = cachedDbAs('alice');
+    const storage = createFirestoreStorage({ db, uid: () => 'alice', currentYear: () => YEAR });
+    await storage.load();
+    await disableNetwork(db);
+    expect((await storage.load()).fromCache).toBe(true);
+    await enableNetwork(db);
+    await storage.save({ ...data, events: [] });
+    expect((await raw('data/main'))?.revision).toBe(2);
+  });
+});
+
+describe('forced save before a load (SPEC 4.4)', () => {
+  it('writes an imported file over invalid data and its images', async () => {
+    const before = await seeded(client('alice').storage);
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().doc('data/main').update({ events: 'broken', revision: 5 });
+    });
+    const { storage } = client('alice');
+    await expect(storage.load()).rejects.toMatchObject({ kind: 'invalid' });
+    const removed = unusedCountry(before);
+    const imported = { ...before, countries: before.countries.filter((c) => c.id !== removed) };
+    await expect(storage.save(imported)).rejects.toMatchObject({ kind: 'failed' });
+    await storage.save(imported, { force: true });
+    expect((await raw('data/main'))?.revision).toBe(6);
+    expect(await ids('countries')).not.toContain(removed);
+    expect((await storage.load()).data.countries).toEqual(imported.countries);
   });
 });

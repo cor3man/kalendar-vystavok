@@ -1,6 +1,6 @@
 // Storage flows of the store and the UI (SPEC 4.2–4.4, 4.10) on memoryStorage through the test
 // flag; it keeps the Firestore documents and simulates other users and failures
-// (`window.__KALENDAR_TEST__.memory`). The same flows against the emulators come in M11.
+// (`window.__KALENDAR_TEST__.memory`). The same flows against the emulators: tests/e2e/emulator/.
 import { expect, test, type Page } from '@playwright/test';
 import { ru } from '../../src/i18n/ru.ts';
 import type { DataFile } from '../../src/domain/types.ts';
@@ -178,17 +178,6 @@ test('invalid data shows its screen and is never saved over', async ({ page }) =
   expect(
     await page.evaluate(() => (window as TestWindow).__KALENDAR_TEST__?.memory?.documents().main),
   ).toEqual(documents.main);
-});
-
-test('a start-up error offers «Повторить»', async ({ page }) => {
-  await useMemoryStorage(page, { signedOut: true });
-  await page.goto('./');
-  const screen = page.getByTestId('startup-error');
-  await expect(screen).toContainText(ru.startup.title);
-  await expect(screen).toContainText(ru.startup.reasons.denied);
-  await screen.getByRole('button', { name: ru.startup.retry }).click();
-  await expect(screen).toBeVisible();
-  await expect(page.getByText(ru.loading)).toHaveCount(0);
 });
 
 test('data of a newer app version opens read-only', async ({ page }) => {

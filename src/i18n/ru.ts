@@ -128,12 +128,40 @@ export const ru = {
 
   loading: 'Загрузка…',
 
-  /** SPEC 4.10: start-up error (the full screen with «Выйти» comes in M11). */
+  /** SPEC 5.13: the login screen. */
+  login: {
+    title: 'Вход',
+    signIn: 'Войти через Google',
+    signingIn: 'Вход…',
+    errors: {
+      popupClosed: 'Окно входа закрыто',
+      popupBlocked: 'Браузер заблокировал окно входа — разрешите всплывающие окна',
+      offline: 'Нет связи с сервером',
+      failed: 'Не удалось войти',
+    },
+    details: 'Подробнее',
+  },
+
+  /** SPEC 5.13: the signed-in account and «Выйти». */
+  account: {
+    signedInAs: 'Вы вошли как',
+    signOut: 'Выйти',
+    unsavedTitle: 'Выход',
+    unsavedText: 'Несохранённые изменения будут потеряны. Выйти?',
+  },
+
+  /** SPEC 4.10, 5.13: signed in, but not on the allowlist. */
+  noAccess: {
+    title: 'Нет доступа',
+  },
+
+  /** SPEC 4.10: start-up error. */
   startup: {
     title: 'Не удалось загрузить данные',
     reasons: {
       offline: 'Нет связи с сервером.',
       denied: 'Нет доступа к данным.',
+      timeout: 'Сервер не ответил вовремя.',
       failed: 'Произошла ошибка при загрузке.',
     },
     retry: 'Повторить',
@@ -145,8 +173,15 @@ export const ru = {
     title: 'Данные в базе повреждены',
     text: 'Данные не удалось прочитать. Они не будут перезаписаны.',
     retry: 'Повторить',
+    loadFromFile: 'Загрузить из файла',
+    loadFromFileHint:
+      'Заменить повреждённые данные файлом JSON (экспорт или резервная копия). Перед этим повреждённые данные будут скачаны в файл.',
+    loadFailed: 'Не удалось записать данные из файла. Проверьте связь и повторите.',
     details: 'Подробности для разработчика',
   },
+
+  /** SPEC 4.6: offline banner. */
+  offline: 'Нет связи — изменения не сохраняются',
 
   /** SPEC 4.4: read-only reasons. */
   readOnly: {

@@ -28,6 +28,7 @@ import { pruneLayers } from '../domain/layers.ts';
 import { applyLogos } from '../domain/logoImport.ts';
 import {
   pushRecentColor,
+  splitSettings,
   startView,
   type Preferences,
   type SharedSettings,
@@ -41,12 +42,14 @@ import type {
   ISODate,
   Layers,
 } from '../domain/types.ts';
-import { DataFileError, StorageError } from '../storage/errors.ts';
+import { SignInError, type Session, type SignedInUser } from '../firebase/session.ts';
 import { parseDataFile, serializeDataFile, type ParseResult } from '../storage/schema.ts';
-import type { Storage } from '../storage/Storage.ts';
+import type { LoadResult, Storage } from '../storage/Storage.ts';
 import { createAutosave, stampForSave, type AutosaveState, type SaveError } from './autosave.ts';
 import { todayISO, type Clock } from './clock.ts';
-import { beforeImportFileName, exportFileName } from './fileNames.ts';
+import { createConnectivityMonitor } from './connectivity.ts';
+import { beforeImportFileName, exportFileName, invalidFileName } from './fileNames.ts';
+import { runStartup, type StartupErrorReason, type Timers } from './startup.ts';
 import {
   EMPTY_HISTORY,
   record,
@@ -65,15 +68,22 @@ export function clampYear(year: number): number {
   return Math.min(MAX_YEAR, Math.max(MIN_YEAR, Math.round(year)));
 }
 
-/** Why the start-up stopped (SPEC 4.10); the full error screen comes in M11. */
-export type StartupErrorKind = 'offline' | 'denied' | 'failed';
-
 export type Phase =
   | { kind: 'loading' }
-  /** The stored data failed validation (SPEC 4.4); it is never overwritten. */
-  | { kind: 'invalid'; issues: readonly string[] }
-  /** `details`: technical English text, shown collapsed. */
-  | { kind: 'error'; error: StartupErrorKind; details: string }
+  /** Nobody is signed in (SPEC 5.13). `error`: the last sign-in attempt failed. */
+  | { kind: 'login'; signingIn: boolean; error: SignInError | null }
+  /** Signed in (`user`) but not allowed by the security rules (SPEC 4.10, 5.13). */
+  | { kind: 'noAccess' }
+  /**
+   * The stored data failed validation (SPEC 4.4); it is never overwritten by autosave. `raw`: the
+   * documents as read, downloaded before a file replaces them.
+   */
+  | { kind: 'invalid'; issues: readonly string[]; raw: unknown }
+  /**
+   * A start-up step failed or timed out (SPEC 4.10). `details`: technical English text, shown
+   * collapsed. `reload`: «Повторить» reloads the page (the app's own code did not load).
+   */
+  | { kind: 'error'; error: StartupErrorReason; details: string; reload: boolean }
   | { kind: 'ready' };
 
 export type ReadOnlyReason = 'newerVersion';
@@ -94,6 +104,13 @@ export interface SaveEventInput {
 
 export interface CalendarState {
   phase: Phase;
+  /** The signed-in account; null on the login screen and before the session is restored. */
+  user: SignedInUser | null;
+  /**
+   * No connection to Firestore (SPEC 4.6): the data is read-only, personal settings still work and
+   * are written when the connection is back.
+   */
+  offline: boolean;
   /** Non-null in the `ready` phase. */
   data: DataFile | null;
   year: number;
@@ -113,10 +130,29 @@ export interface CalendarState {
   /** Incremented on every data edit, undo and redo (not on year / format changes). */
   editCount: number;
 
-  /** Start-up (SPEC 4.10): seeds an empty database once (4.2), then loads the data (4.4). */
+  /**
+   * Start-up (SPEC 4.10): loads the app, restores the session, seeds an empty database once (4.2),
+   * then loads the data (4.4); every step with a timeout.
+   */
   init: () => Promise<void>;
-  /** «Повторить» on the error and invalid-data screens: runs the start-up again. */
+  /**
+   * «Повторить» on the error and invalid-data screens: runs the start-up again, or reloads the
+   * page when the app's own code did not load.
+   */
   retry: () => Promise<void>;
+  /** «Войти через Google» (SPEC 5.13): the popup, then the start-up. */
+  signIn: () => Promise<void>;
+  /**
+   * «Выйти» (SPEC 5.13): saves pending changes first; when they cannot be saved it changes nothing
+   * and returns 'unsaved', so the UI can ask. `discard: true` signs out anyway. Signing out clears
+   * the local cache (4.6) and reloads the page, which shows the login screen.
+   */
+  signOut: (options?: { discard?: boolean }) => Promise<'unsaved' | 'signedOut'>;
+  /**
+   * «Загрузить из файла» on the invalid-data screen (SPEC 4.4): downloads the stored documents,
+   * then writes `data` over them. Nothing changes when the download fails; a failed write throws.
+   */
+  replaceInvalidData: (data: DataFile) => Promise<void>;
   setYear: (year: number) => void;
   setFormat: (format: FormatId) => void;
   /**
@@ -182,6 +218,15 @@ export interface SeedRequest {
 
 export interface StoreDeps {
   storage: Storage;
+  session: Session;
+  /** Loads the code behind the session and storage (start-up step "load the app", SPEC 4.10). */
+  prepare?: () => Promise<void>;
+  /** Reloads the page: after signing out, and «Повторить» when the app's code did not load. */
+  reload?: () => void;
+  /** Timers for the start-up timeouts and the connection checks; default the global ones. */
+  timers?: Timers;
+  /** `navigator.onLine`; default always true. */
+  isBrowserOnline?: () => boolean;
   clock: Clock;
   appVersion: string;
   /** Seed data, loaded lazily so it stays out of the main bundle (SPEC 4.2). */
@@ -196,9 +241,9 @@ export interface StoreDeps {
 /** The settings that change the printout and are shared by all users (Decision 33). */
 const SHARED_KEYS: readonly (keyof SharedSettings)[] = ['weekendTint', 'heldMark'];
 
-/** True when the state allows data edits. */
+/** True when the state allows data edits: not read-only, not offline (SPEC 4.4, 4.6). */
 export function isWritable(s: CalendarState): boolean {
-  return s.phase.kind === 'ready' && s.readOnly === null && s.data !== null;
+  return s.phase.kind === 'ready' && s.readOnly === null && !s.offline && s.data !== null;
 }
 
 export function canUndo(s: CalendarState): boolean {
@@ -230,8 +275,23 @@ export function withPrunedLayers(data: DataFile): DataFile {
     : { ...data, settings: { ...data.settings, layers } };
 }
 
+const GLOBAL_TIMERS: Timers = {
+  setTimeout: (callback, ms) => setTimeout(callback, ms),
+  clearTimeout: (id) => {
+    clearTimeout(id as ReturnType<typeof setTimeout>);
+  },
+};
+
 export function createCalendarStore(deps: StoreDeps): CalendarStore {
-  const { storage, clock, appVersion } = deps;
+  const { storage, session, clock, appVersion } = deps;
+  const timers = deps.timers ?? GLOBAL_TIMERS;
+  const reload =
+    deps.reload ??
+    (() => {
+      throw new Error('No page reload in this environment');
+    });
+  /** Set inside the store: a save that failed for lack of a connection makes the app offline. */
+  let reportOffline: () => void = () => undefined;
 
   const store = createStore<CalendarState>()((set, get) => {
     /** The calendar year of the injected clock; domain code gets it passed in (CLAUDE.md). */
@@ -264,24 +324,19 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
       });
     }
 
-    function startupError(error: unknown): Phase {
-      if (error instanceof DataFileError && error.kind === 'invalid') {
-        return { kind: 'invalid', issues: error.issues };
-      }
-      console.error(error);
-      const details = error instanceof Error ? error.message : String(error);
-      if (error instanceof StorageError && (error.kind === 'offline' || error.kind === 'denied')) {
-        return { kind: 'error', error: error.kind, details };
-      }
-      return { kind: 'error', error: 'failed', details };
-    }
+    /** Counts start-up runs: the outcome of an older run (e.g. timed out) is ignored. */
+    let attempts = 0;
 
-    /** SPEC 4.10: seed an empty database once (4.2), then load (4.4). */
+    /** SPEC 4.10: start-up steps with timeouts, each ending on a screen with a way out. */
     async function start(): Promise<void> {
+      const attempt = ++attempts;
+      connectivity.dispose();
+      connectivity = newConnectivity();
       // Counters reset, so a migrated load's save-back is always seen as a change (enterReady).
       set({
         phase: { kind: 'loading' },
         data: null,
+        offline: false,
         revision: 0,
         savedRevision: 0,
         personalRevision: 0,
@@ -289,20 +344,128 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
         saveError: null,
         personalSaveFailed: false,
       });
-      try {
-        await storage.seedIfEmpty(() => {
+      const outcome = await runStartup({
+        prepare: deps.prepare ?? (() => Promise.resolve()),
+        session,
+        storage,
+        buildSeed: () => {
           const now = clock.now();
           return deps.loadSeed({
             currentYear: currentYear(),
             appVersion,
             savedAt: new Date(now).toISOString(),
           });
-        });
-        const result = await storage.load();
-        enterReady(result.data, result.readOnly, result.migratedFrom !== null);
-      } catch (error: unknown) {
-        set({ phase: startupError(error), data: null });
+        },
+        timers,
+      });
+      if (attempt !== attempts) return;
+      switch (outcome.kind) {
+        case 'ready':
+          set({ user: outcome.user });
+          enterLoaded(outcome.result);
+          return;
+        case 'login':
+          set({ user: null, phase: { kind: 'login', signingIn: false, error: null } });
+          return;
+        case 'noAccess':
+          set({ user: outcome.user, phase: { kind: 'noAccess' } });
+          return;
+        case 'invalid':
+          set({
+            user: outcome.user,
+            phase: { kind: 'invalid', issues: outcome.issues, raw: outcome.raw },
+          });
+          return;
+        case 'error':
+          set({
+            user: outcome.user,
+            phase: {
+              kind: 'error',
+              error: outcome.reason,
+              details: outcome.details,
+              reload: outcome.reload,
+            },
+          });
       }
+    }
+
+    /** A load result becomes the open data; data from the local cache opens offline (4.6). */
+    function enterLoaded(result: LoadResult) {
+      enterReady(result.data, result.readOnly, result.migratedFrom !== null);
+      if (result.fromCache) goOffline();
+    }
+
+    /** SPEC 4.6: read-only until the connection is back; checks for it start now. */
+    function goOffline() {
+      if (get().phase.kind !== 'ready') return;
+      set({ offline: true });
+      connectivity.goOffline();
+    }
+
+    /**
+     * Back online (SPEC 4.6): pending changes are saved (with the revision check, so the conflict
+     * dialog may follow); without any, the data is read again from the server.
+     */
+    async function backOnline() {
+      set({ offline: false });
+      if (hasUnsavedChanges(get())) {
+        await autosave.flush();
+        return;
+      }
+      try {
+        const result = await storage.load();
+        const s = get();
+        if (s.phase.kind !== 'ready' || hasUnsavedChanges(s)) return;
+        const data = withPrunedLayers(result.data);
+        // The year and format on screen stay; undo steps would bring back older data.
+        set({
+          data,
+          readOnly: result.readOnly,
+          lastSavedAt: storage.info().lastSavedAt,
+          history: EMPTY_HISTORY,
+          editCount: s.editCount + 1,
+        });
+        if (result.fromCache) goOffline();
+      } catch (error: unknown) {
+        console.error('Reading the data again failed', error);
+      }
+    }
+
+    function newConnectivity() {
+      return createConnectivityMonitor({
+        check: () => storage.checkConnection(),
+        isBrowserOnline: deps.isBrowserOnline ?? (() => true),
+        timers,
+        onOnline: () => void backOnline(),
+      });
+    }
+    let connectivity = newConnectivity();
+    reportOffline = goOffline;
+
+    session.onConnectivity((online) => {
+      if (online) connectivity.browserOnline();
+      else goOffline();
+    });
+
+    /** «Выйти» (SPEC 5.13). */
+    async function signOut(discard: boolean): Promise<'unsaved' | 'signedOut'> {
+      if (!discard && get().phase.kind === 'ready') {
+        await autosave.flush();
+        if (hasUnsavedChanges(get())) return 'unsaved';
+      }
+      attempts++;
+      autosave.dispose();
+      connectivity.dispose();
+      try {
+        await session.signOut();
+      } catch (error: unknown) {
+        console.error('Signing out failed', error);
+      }
+      // Off the main screen: discarded changes no longer count, so the reload is not held up by
+      // the page's "unsaved changes" warning.
+      set({ phase: { kind: 'loading' }, data: null });
+      reload();
+      return 'signedOut';
     }
 
     /**
@@ -405,6 +568,8 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
 
     return {
       phase: { kind: 'loading' },
+      user: null,
+      offline: false,
       data: null,
       year: MIN_YEAR,
       format: 'year',
@@ -421,7 +586,51 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
       editCount: 0,
 
       init: start,
-      retry: start,
+
+      async retry() {
+        const { phase } = get();
+        if (phase.kind === 'error' && phase.reload) {
+          reload();
+          return;
+        }
+        await start();
+      },
+
+      async signIn() {
+        const { phase } = get();
+        if (phase.kind !== 'login' || phase.signingIn) return;
+        set({ phase: { kind: 'login', signingIn: true, error: null } });
+        try {
+          await session.signIn();
+        } catch (error: unknown) {
+          const signInError =
+            error instanceof SignInError ? error : new SignInError('failed', String(error));
+          if (signInError.kind === 'failed') console.error(error);
+          set({ phase: { kind: 'login', signingIn: false, error: signInError } });
+          return;
+        }
+        await start();
+      },
+
+      signOut: (options) => signOut(options?.discard === true),
+
+      async replaceInvalidData(data) {
+        const { phase } = get();
+        if (phase.kind !== 'invalid') return;
+        const now = clock.now();
+        // SPEC 4.4: the stored documents are downloaded first; if that fails, nothing changes.
+        deps.download(invalidFileName(now), `${JSON.stringify(phase.raw ?? null, null, 2)}\n`);
+        const stamped = stampForSave(data, now, appVersion);
+        await storage.save(stamped, { force: true });
+        enterReady(stamped, null);
+        try {
+          await storage.savePersonal(splitSettings(stamped.settings).personal);
+        } catch (error: unknown) {
+          // Written by the next personal-settings save instead.
+          console.error('Saving the personal settings failed', error);
+          set({ personalRevision: get().personalRevision + 1, personalSaveFailed: true });
+        }
+      },
 
       setYear(year) {
         if (!Number.isFinite(year)) return;
@@ -598,7 +807,7 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
   const autosave = createAutosave({
     get: (): AutosaveState => {
       const s = store.getState();
-      return { ...s, canSave: s.phase.kind === 'ready' && s.readOnly === null };
+      return { ...s, canSave: s.phase.kind === 'ready' && s.readOnly === null && !s.offline };
     },
     set: (patch) => {
       store.setState(patch);
@@ -607,6 +816,9 @@ export function createCalendarStore(deps: StoreDeps): CalendarStore {
     clock,
     appVersion,
     ...(deps.autosaveDelayMs === undefined ? {} : { delayMs: deps.autosaveDelayMs }),
+    onOffline: () => {
+      reportOffline();
+    },
   });
 
   store.subscribe((s, prev) => {

@@ -1,45 +1,55 @@
-// Wires the store to the browser: storage adapter, seed loader, downloads, page lifecycle.
-import { createLazyStorage } from '../storage/lazyStorage.ts';
+// Wires the store to the browser: session and storage, seed loader, downloads, page lifecycle.
+import type { DataFile } from '../domain/types.ts';
+import { createMemorySession, MEMORY_USER } from '../firebase/memorySession.ts';
 import {
   createMemoryStorage,
   type MemoryPersistence,
   type MemoryStorage,
 } from '../storage/memoryStorage.ts';
-import type { DataFile } from '../domain/types.ts';
 import { parseDataFile } from '../storage/schema.ts';
-import type { Storage } from '../storage/Storage.ts';
 import { downloadJson } from '../ui/common/download.ts';
 import { appVersion } from '../version.ts';
 import { systemClock, todayISO } from './clock.ts';
 import { createIdGenerator } from './ids.ts';
+import { createLazyBackend, type Backend, type LazyBackend } from './lazyBackend.ts';
 import { createCalendarStore, hasUnsavedChanges, type CalendarStore } from './store.ts';
 
-/** sessionStorage key of the e2e memory storage: survives a reload, not a new tab. */
+/** sessionStorage keys of the e2e memory backend: survive a reload, not a new tab. */
 const MEMORY_KEY = 'kalendar-test-memory';
+const SESSION_KEY = 'kalendar-test-session';
 
 function currentYear(): number {
   return Number(todayISO(new Date(systemClock.now())).slice(0, 4));
 }
 
-/**
- * E2E tests inject `window.__KALENDAR_TEST__ = { storage: 'memory' }` before the app loads
- * (SPEC 7.2); it is not reachable from a URL. The memory storage keeps its documents in
- * sessionStorage, so a reload keeps the data, and its controls are exposed on the flag object.
- */
-function createTestStorage(win: Window): MemoryStorage | null {
-  const flags = win.__KALENDAR_TEST__;
-  if (flags?.storage !== 'memory') return null;
-  const persistence: MemoryPersistence = {
-    read: () => win.sessionStorage.getItem(MEMORY_KEY),
+function sessionPersistence(win: Window, key: string): MemoryPersistence {
+  return {
+    read: () => win.sessionStorage.getItem(key),
     write: (text) => {
       try {
-        win.sessionStorage.setItem(MEMORY_KEY, text);
+        win.sessionStorage.setItem(key, text);
       } catch {
         // Over the quota (e.g. the 10-year performance data): a reload starts from the flag again.
-        win.sessionStorage.removeItem(MEMORY_KEY);
+        win.sessionStorage.removeItem(key);
       }
     },
   };
+}
+
+const never = <T>(): Promise<T> => new Promise<T>(() => undefined);
+
+/** The first call of `run` never finishes (SPEC 4.10 timeout tests); later calls run. */
+function stallOnce<A extends unknown[], T>(run: (...args: A) => Promise<T>) {
+  let stalled = false;
+  return (...args: A): Promise<T> => {
+    if (stalled) return run(...args);
+    stalled = true;
+    return never<T>();
+  };
+}
+
+function createMemoryBackend(win: Window, flags: KalendarTestFlags): Backend {
+  const persistence = sessionPersistence(win, MEMORY_KEY);
   let initial: DataFile | undefined;
   if (flags.initialData !== undefined && persistence.read() === null) {
     const parsed = parseDataFile(flags.initialData);
@@ -47,32 +57,92 @@ function createTestStorage(win: Window): MemoryStorage | null {
       throw new Error(`Invalid test data: ${parsed.issues.join('; ')}`);
     initial = parsed.data;
   }
-  const memory = createMemoryStorage({
-    uid: flags.signedOut === true ? null : 'test-user',
+  const memory: MemoryStorage = createMemoryStorage({
+    uid: MEMORY_USER.uid,
     currentYear,
     persistence,
+    online: flags.offline !== true,
     ...(initial === undefined ? {} : { initial }),
     ...(flags.documents === undefined || persistence.read() !== null
       ? {}
       : { documents: flags.documents }),
   });
+  if (flags.failLoads !== undefined) memory.failLoads(flags.failLoads.kind, flags.failLoads.count);
+  const session = createMemorySession({
+    storage: memory,
+    user: flags.signedOut === true ? null : MEMORY_USER,
+    notMember: flags.notMember === true,
+    win,
+    persistence: {
+      read: () => win.sessionStorage.getItem(SESSION_KEY),
+      write: (text) => {
+        if (text === null) win.sessionStorage.removeItem(SESSION_KEY);
+        else win.sessionStorage.setItem(SESSION_KEY, text);
+      },
+    },
+  });
+  if (flags.failSignIn !== undefined) session.failSignIn(flags.failSignIn, Infinity);
   flags.memory = memory;
-  return memory;
+  flags.session = session;
+
+  const { stall } = flags;
+  const restore = () => session.restore();
+  const seedIfEmpty = (build: () => Promise<DataFile>) => memory.seedIfEmpty(build);
+  const load = () => memory.load();
+  return {
+    session: {
+      restore: stall === 'session' ? stallOnce(restore) : restore,
+      signIn: () => session.signIn(),
+      signOut: () => session.signOut(),
+      onConnectivity: (listener) => session.onConnectivity(listener),
+    },
+    storage: {
+      load: stall === 'load' ? stallOnce(load) : load,
+      save: (data, options) => memory.save(data, options),
+      checkConnection: () => memory.checkConnection(),
+      seedIfEmpty: stall === 'seed' ? stallOnce(seedIfEmpty) : seedIfEmpty,
+      savePersonal: (settings) => memory.savePersonal(settings),
+      info: () => memory.info(),
+    },
+  };
 }
 
-function createAppStorage(win: Window): Storage {
-  return (
-    createTestStorage(win) ??
-    // The Firebase SDK is a separate chunk, loaded at start-up.
-    createLazyStorage(async () =>
-      (await import('../firebase/app.ts')).createFirebaseStorage(import.meta.env, currentYear),
-    )
+/**
+ * E2E tests inject `window.__KALENDAR_TEST__ = { storage: 'memory' }` before the app loads
+ * (SPEC 7.2); it is not reachable from a URL. The memory backend keeps its documents and the
+ * signed-in user in sessionStorage, so a reload keeps them; its controls are exposed on the flag
+ * object. Otherwise the Firebase SDK is loaded in its own chunk at start-up.
+ */
+function createAppBackend(win: Window): LazyBackend {
+  const flags = win.__KALENDAR_TEST__;
+  if (flags?.storage === 'memory') {
+    const create =
+      flags.failApp === true
+        ? () => Promise.reject(new TypeError('Failed to fetch dynamically imported module (test)'))
+        : () => Promise.resolve(createMemoryBackend(win, flags));
+    return createLazyBackend(flags.stall === 'app' ? stallOnce(create) : create);
+  }
+  return createLazyBackend(async () =>
+    (await import('../firebase/app.ts')).createFirebaseBackend({
+      env: import.meta.env,
+      currentYear,
+      win,
+      // Honoured only in an `emulator` build (createFirebaseBackend checks the config).
+      emulatorUser: flags?.emulatorUser ?? null,
+    }),
   );
 }
 
 export function createAppStore(win: Window = window): CalendarStore {
+  const backend = createAppBackend(win);
   return createCalendarStore({
-    storage: createAppStorage(win),
+    storage: backend.storage,
+    session: backend.session,
+    prepare: backend.prepare,
+    reload: () => {
+      win.location.reload();
+    },
+    isBrowserOnline: () => win.navigator.onLine,
     clock: systemClock,
     appVersion,
     // The only import of the seed: a separate chunk, fetched when an empty database is seeded.
