@@ -31,3 +31,11 @@
   gap: var(--space-3);
   margin: var(--space-6) 0;
 }
+
+/* A notice after a sign-out that stays until the next sign-in (SPEC 4.6, 5.13). */
+.notice {
+  margin: var(--space-3) 0;
+  padding: var(--space-3);
+  border-left: 4px solid var(--color-accent);
+  background: var(--color-surface);
+}

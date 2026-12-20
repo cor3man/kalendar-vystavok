@@ -28,6 +28,8 @@ export interface MemorySessionOptions {
   persistence?: SessionPersistence;
   /** The account is signed in but not on the allowlist: the storage denies it (SPEC 4.8). */
   notMember?: boolean;
+  /** Another tab holds the local cache: signing out cannot clear it (SPEC 4.6). */
+  cacheBusy?: boolean;
   /** For connectivity events; none in unit tests. */
   win?: ConnectivityTarget;
 }
@@ -35,6 +37,8 @@ export interface MemorySessionOptions {
 export interface MemorySession extends Session {
   /** The next `count` sign-ins fail with `kind`. */
   failSignIn(kind: SignInErrorKind, count?: number): void;
+  /** Simulates «Выйти» in another tab: signed out, the sign-out listeners are called. */
+  signOutElsewhere(): void;
   readonly signOuts: number;
 }
 
@@ -65,6 +69,7 @@ export function createMemorySession(options: MemorySessionOptions): MemorySessio
         : null;
   let failure: { kind: SignInErrorKind; count: number } = { kind: 'failed', count: 0 };
   let signOuts = 0;
+  const signedOutListeners = new Set<() => void>();
 
   function apply() {
     storage.setUid(user?.uid ?? null);
@@ -87,9 +92,19 @@ export function createMemorySession(options: MemorySessionOptions): MemorySessio
     signOut() {
       user = null;
       signOuts++;
-      storage.clearCache();
+      const cacheCleared = options.cacheBusy !== true;
+      if (cacheCleared) storage.clearCache();
       apply();
-      return Promise.resolve();
+      return Promise.resolve({ cacheCleared });
+    },
+    onSignedOut(listener) {
+      signedOutListeners.add(listener);
+      return () => signedOutListeners.delete(listener);
+    },
+    signOutElsewhere() {
+      user = null;
+      apply();
+      for (const listener of [...signedOutListeners]) listener();
     },
     onConnectivity: (listener) =>
       options.win === undefined ? () => undefined : browserConnectivity(options.win, listener),

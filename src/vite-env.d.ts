@@ -22,6 +22,8 @@ interface KalendarTestFlags {
   notMember?: boolean;
   /** The memory storage starts offline (SPEC 4.6). */
   offline?: boolean;
+  /** Another tab holds the local cache: «Выйти» cannot clear it (SPEC 4.6). */
+  signOutCacheBusy?: boolean;
   /** Every memory sign-in fails with this reason. */
   failSignIn?: import('./firebase/session.ts').SignInErrorKind;
   /** The first `count` loads fail with `kind` (start-up errors, SPEC 4.10). */

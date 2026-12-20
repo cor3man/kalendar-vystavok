@@ -135,3 +135,33 @@ test('«Выйти» clears the local cache and shows the login screen', async (
   await expect(page.getByTestId('login-screen')).toBeVisible({ timeout: 20_000 });
   expect(await cachedDocuments(page)).toBe(0);
 });
+
+test('«Выйти» in one tab clears the cache and signs the other tab out too (SPEC 4.6, 5.13)', async ({
+  page,
+  context,
+}) => {
+  await signInAs(page, ALICE);
+  // A second tab of the same browser: it shares the session and the local cache.
+  const other = await context.newPage();
+  await useAccount(other, ALICE);
+  await other.goto('./');
+  await expect(other.getByTestId('calendar-preview')).toBeVisible({ timeout: 20_000 });
+  // A change in the other tab that is still waiting for its autosave is lost (SPEC 4.6).
+  await other.getByRole('spinbutton').fill('2033');
+
+  const dialog = await openData(page);
+  await dialog.getByRole('button', { name: ru.account.signOut }).click();
+  await expect(page.getByTestId('login-screen')).toBeVisible({ timeout: 20_000 });
+  // The other tab does not keep the cache: Firestore closes its copy, so it is cleared.
+  await expect(page.getByTestId('login-notice')).toHaveCount(0);
+  expect(await cachedDocuments(page)).toBe(0);
+
+  // The other tab follows to the login screen and says why.
+  await expect(other.getByTestId('login-screen')).toBeVisible({ timeout: 20_000 });
+  await expect(other.getByTestId('login-notice')).toHaveText(ru.login.notices.otherTab);
+  await expect(other.getByTestId('calendar-preview')).toHaveCount(0);
+  // Signing in again clears the notice.
+  await other.getByTestId('login-screen').getByRole('button', { name: ru.login.signIn }).click();
+  await expect(other.getByTestId('calendar-preview')).toBeVisible({ timeout: 20_000 });
+  await expect(other.getByTestId('login-notice')).toHaveCount(0);
+});

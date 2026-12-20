@@ -33,6 +33,16 @@ test('login screen, with a sign-in error', async ({ page }) => {
   await expectNoViolations(page);
 });
 
+test('login screen with a notice after a sign-out', async ({ page }) => {
+  await useMemoryStorage(page, { signedOut: true });
+  await page.addInitScript(() => {
+    sessionStorage.setItem('kalendar-login-notice', 'cacheKept');
+  });
+  await page.goto('./');
+  await expect(page.getByTestId('login-notice')).toBeVisible();
+  await expectNoViolations(page);
+});
+
 test('«Нет доступа» screen', async ({ page }) => {
   await useMemoryStorage(page, { notMember: true });
   await page.goto('./');

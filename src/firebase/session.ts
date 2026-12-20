@@ -21,13 +21,25 @@ export interface SignedInUser {
   email: string;
 }
 
+export interface SignOutResult {
+  cacheCleared: boolean;
+}
+
 export interface Session {
   /** The remembered session, or null when nobody is signed in. */
   restore(): Promise<SignedInUser | null>;
   /** Google popup sign-in (never redirect, Decision 30). Throws `SignInError`. */
   signIn(): Promise<SignedInUser>;
-  /** Signs out and clears the local Firestore cache (SPEC 4.6). */
-  signOut(): Promise<void>;
+  /**
+   * Signs out and clears the local Firestore cache (SPEC 4.6). `cacheCleared` is false when the
+   * cache could not be cleared; the user is signed out anyway.
+   */
+  signOut(): Promise<SignOutResult>;
+  /**
+   * Called when a session this window saw ends without its own «Выйти», e.g. «Выйти» in another
+   * tab of the same browser (SPEC 5.13).
+   */
+  onSignedOut(listener: () => void): () => void;
   /** Called with false when the browser goes offline, true when it reports a network (SPEC 4.6). */
   onConnectivity(listener: (online: boolean) => void): () => void;
 }

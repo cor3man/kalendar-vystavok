@@ -31,6 +31,7 @@ export function createLazyBackend(create: () => Promise<Backend>): LazyBackend {
   let pending: Promise<Backend> | null = null;
   let ready: Backend | null = null;
   const listeners = new Set<(online: boolean) => void>();
+  const signedOutListeners = new Set<() => void>();
 
   function get(): Promise<Backend> {
     pending ??= create().then(
@@ -38,6 +39,7 @@ export function createLazyBackend(create: () => Promise<Backend>): LazyBackend {
         ready = backend;
         // Connectivity listeners registered before the set-up.
         for (const listener of listeners) backend.session.onConnectivity(listener);
+        for (const listener of signedOutListeners) backend.session.onSignedOut(listener);
         return backend;
       },
       (error: unknown) => {
@@ -53,6 +55,11 @@ export function createLazyBackend(create: () => Promise<Backend>): LazyBackend {
     restore: async (): Promise<SignedInUser | null> => (await get()).session.restore(),
     signIn: async () => (await get()).session.signIn(),
     signOut: async () => (await get()).session.signOut(),
+    onSignedOut(listener) {
+      if (ready !== null) return ready.session.onSignedOut(listener);
+      signedOutListeners.add(listener);
+      return () => signedOutListeners.delete(listener);
+    },
     onConnectivity(listener) {
       if (ready !== null) return ready.session.onConnectivity(listener);
       // Registered on the implementation once it exists; until then nothing can be reported.

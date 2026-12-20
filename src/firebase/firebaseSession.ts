@@ -1,6 +1,7 @@
 // Firebase Auth implementation of the Session (SPEC 4.8, 5.13). Loaded in the Firebase chunk.
 import {
   GoogleAuthProvider,
+  onAuthStateChanged,
   signInWithCredential,
   signInWithPopup,
   signOut,
@@ -63,13 +64,28 @@ export function createFirebaseSession(deps: FirebaseSessionDeps): Session {
       // SPEC 4.6: the next person on this PC must not read the data offline. Clearing needs a
       // terminated Firestore; the page is reloaded afterwards.
       await terminate(db);
+      let cacheCleared = true;
       try {
         await clearIndexedDbPersistence(db);
       } catch (error: unknown) {
-        // Another tab still holds the cache; it is cleared when the last one signs out.
+        // The store tells the user on the login screen (SPEC 4.6). Another tab does not block
+        // this: Firestore's multi-tab cache closes the other tabs' copies when it is deleted.
         console.warn('Clearing the local cache failed', error);
+        cacheCleared = false;
       }
       await signOut(auth);
+      return { cacheCleared };
+    },
+    onSignedOut(listener) {
+      // Auth state is shared by the tabs of a browser: «Выйти» in one ends it in all (SPEC 5.13).
+      let seen = false;
+      return onAuthStateChanged(auth, (user) => {
+        if (user !== null) seen = true;
+        else if (seen) {
+          seen = false;
+          listener();
+        }
+      });
     },
     onConnectivity: (listener) => browserConnectivity(win, listener),
   };

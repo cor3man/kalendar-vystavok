@@ -140,6 +140,13 @@ export const ru = {
       failed: 'Не удалось войти',
     },
     details: 'Подробнее',
+    /** Notices after a sign-out, shown until the next sign-in (SPEC 4.6, 5.13). */
+    notices: {
+      cacheKept:
+        'Вы вышли, но копию данных в этом браузере удалить не удалось. Закройте все вкладки и ' +
+        'окна приложения, затем войдите и снова нажмите «Выйти».',
+      otherTab: 'Вы вышли из календаря в другой вкладке',
+    },
   },
 
   /** SPEC 5.13: the signed-in account and «Выйти». */

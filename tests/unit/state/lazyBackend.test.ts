@@ -1,14 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
 import { splitSettings } from '../../../src/domain/settings.ts';
 import type { DataFile } from '../../../src/domain/types.ts';
-import { createMemorySession, MEMORY_USER } from '../../../src/firebase/memorySession.ts';
+import {
+  createMemorySession,
+  MEMORY_USER,
+  type MemorySession,
+} from '../../../src/firebase/memorySession.ts';
 import { AppLoadError, createLazyBackend, type Backend } from '../../../src/state/lazyBackend.ts';
 import { createMemoryStorage } from '../../../src/storage/memoryStorage.ts';
 import fixture from '../../fixtures/v3-minimal.json' with { type: 'json' };
 
 const base = fixture as DataFile;
 
-function memoryBackend(): Backend & { storage: ReturnType<typeof createMemoryStorage> } {
+function memoryBackend(): Backend & {
+  storage: ReturnType<typeof createMemoryStorage>;
+  session: MemorySession;
+} {
   const storage = createMemoryStorage({ initial: base });
   return { storage, session: createMemorySession({ storage }) };
 }
@@ -48,6 +55,22 @@ describe('lazy backend', () => {
     await lazy.prepare();
     expect((await lazy.storage.load()).data).toEqual(base);
     expect(create).toHaveBeenCalledTimes(2);
+  });
+
+  it('passes sign-out listeners registered before the set-up on to the session', async () => {
+    const memory = memoryBackend();
+    const lazy = createLazyBackend(() => Promise.resolve(memory));
+    const early = vi.fn();
+    const removed = vi.fn();
+    lazy.session.onSignedOut(early);
+    lazy.session.onSignedOut(removed)();
+    await lazy.prepare();
+    const late = vi.fn();
+    lazy.session.onSignedOut(late);
+    memory.session.signOutElsewhere();
+    expect(early).toHaveBeenCalledTimes(1);
+    expect(late).toHaveBeenCalledTimes(1);
+    expect(removed).not.toHaveBeenCalled();
   });
 
   it('passes connectivity listeners registered before the set-up on to the session', async () => {
