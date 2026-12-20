@@ -38,4 +38,13 @@ describe('no test reaches the real Firebase project', () => {
       if (name !== 'deploy:rules') expect(script, name).not.toContain(REAL_PROJECT_ID);
     }
   });
+
+  it('the e2e emulator build reads only the emulator env file', () => {
+    const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    // `--mode emulator` loads .env.emulator; config.ts refuses it with a non-demo project id.
+    expect(pkg.scripts['build:emulator']).toContain('--mode emulator');
+    expect(readFileSync('playwright.config.ts', 'utf8')).toContain('npm run build:emulator');
+  });
 });

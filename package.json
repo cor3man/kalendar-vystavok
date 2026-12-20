@@ -10,10 +10,11 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:emulator": "vite build --mode emulator --outDir dist-emulator",
     "preview": "vite preview --port 4173 --strictPort",
     "test": "vitest run --project unit",
     "test:firebase": "firebase emulators:exec --only auth,firestore --project demo-kalendar \"vitest run --project firebase\"",
-    "test:e2e": "playwright test",
+    "test:e2e": "firebase emulators:exec --only auth,firestore --project demo-kalendar \"playwright test\"",
     "emulators": "firebase emulators:start --only auth,firestore --project demo-kalendar",
     "deploy:rules": "firebase deploy --only firestore:rules --project vlads-calendar",
     "lint": "eslint .",

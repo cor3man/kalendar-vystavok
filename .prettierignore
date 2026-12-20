@@ -1,4 +1,5 @@
 dist/
+dist-emulator/
 coverage/
 playwright-report/
 test-results/

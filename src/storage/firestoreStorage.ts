@@ -267,6 +267,8 @@ export function createFirestoreStorage(deps: FirestoreStorageDeps): Storage {
 
   async function seedIfEmpty(build: () => Promise<DataFile>): Promise<'seeded' | 'exists'> {
     requireUid();
+    // Without a network there is nothing to seed; the load then reads the cache (SPEC 4.6).
+    if (deps.isOnline?.() === false) throw new StorageError('offline', 'The browser is offline');
     if ((await getDocFromServer(mainRef)).exists()) return 'exists';
     const data = await build();
     const docs = toDocs(data);

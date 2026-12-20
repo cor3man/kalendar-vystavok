@@ -1,6 +1,6 @@
 // Storage flows of the store and the UI (SPEC 4.2–4.4, 4.10) on memoryStorage through the test
 // flag; it keeps the Firestore documents and simulates other users and failures
-// (`window.__KALENDAR_TEST__.memory`). The same flows against the emulators come in M11.
+// (`window.__KALENDAR_TEST__.memory`). The same flows against the emulators: tests/e2e/emulator/.
 import { expect, test, type Page } from '@playwright/test';
 import { ru } from '../../src/i18n/ru.ts';
 import type { DataFile } from '../../src/domain/types.ts';
