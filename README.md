@@ -193,9 +193,19 @@ Release steps:
 --no-git-tag-version`), add the `CHANGELOG.md` entry.
 2. `npm run check`, `npm run build`, `npm run test:e2e`: all green.
 3. Merge the pull request to `main`; CI deploys to GitHub Pages.
-4. Tag the merge commit: `git tag v<x.y.z>` and `git push origin v<x.y.z>`.
+4. Tag the merge commit, for every release: `git tag -a v<x.y.z> -m "Release <x.y.z>"` and
+   `git push origin v<x.y.z>`. The rollback below and the off-site backup (SPEC 4.9) use these
+   tags. Releases before 1.4.0 were not tagged.
 5. Before a release for the secretary: print one A3 and one A4 page on the office printer and
    open the app on her PC (SPEC 7.2 manual checks). Open apps show the update banner within an
    hour, or on the next start.
+
+### Rollback
+
+Actions → **Rollback** → Run workflow, with an existing release tag such as `v1.4.0`
+(`.github/workflows/rollback.yml`). It builds that tag and deploys it to GitHub Pages without
+running the tests (the tag was tested at its release); it refuses any input that is not an
+existing `vX.Y.Z` tag. The next push to `main` deploys `main` again, so after a rollback revert
+the release on `main` before anything else is merged.
 
 The user guide for the secretary is [docs/USER_GUIDE.ru.md](docs/USER_GUIDE.ru.md).
